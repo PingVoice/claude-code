@@ -1,7 +1,7 @@
 ---
 name: speak
 description: Speak a message aloud via PingVoice TTS. Use after completing coding tasks to announce what you accomplished, when summarizing work you've done, or when the user asks to hear something spoken.
-allowed-tools: Bash(*/scripts/run" --agent claude-code speak *), Bash(*/scripts/run --agent claude-code speak *), Bash(*/scripts/run.cmd" --agent claude-code speak *), Bash(*/scripts/run.cmd --agent claude-code speak *)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/run" --agent claude-code speak *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/run --agent claude-code speak *), Bash("${CLAUDE_PLUGIN_ROOT}/scripts/run.cmd" --agent claude-code speak *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/run.cmd --agent claude-code speak *)
 argument-hint: [message]
 ---
 
@@ -14,6 +14,8 @@ Speak a message to the user using PingVoice text-to-speech. Audio plays in their
 This SKILL.md sits in `<plugin>/skills/speak/`. The launcher is `<plugin>/scripts/run` (`run.cmd` on Windows without a POSIX shell).
 
 **Find the launcher** relative to the directory containing this SKILL.md: go up two levels and into scripts, so the launcher is `<directory containing this SKILL.md>/../../scripts/run`. If a `scripts` folder sits next to this SKILL.md (the skill was installed on its own), the launcher is `<directory containing this SKILL.md>/scripts/run` instead. Resolve it to an absolute path.
+
+**Claude Code only:** the plugin root is `${CLAUDE_PLUGIN_ROOT}`, so the launcher is exactly `${CLAUDE_PLUGIN_ROOT}/scripts/run` (already resolved to an absolute path in this text). Use that path as written, without `..`: it is what the permission rule matches.
 
 Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes, `generic` for any other agent.
 
@@ -51,6 +53,13 @@ After running the command, continue with your response. **Never replace your ans
 ```
 ---
 🔊 "<the full message that was sent>"
+```
+
+**In Codex, do not use the 🔊 line for this.** A PingVoice hook speaks the last 🔊 line of a final message when briefings are on, so a 🔊 confirmation here would be spoken twice. In Codex end with this line instead:
+
+```
+---
+Spoken: "<the full message that was sent>"
 ```
 
 If the user invoked `/pingvoice:speak` directly and there is nothing else to say, the 🔊 line alone is fine.

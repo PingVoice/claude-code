@@ -551,17 +551,28 @@ def briefing_text(agent: str) -> str:
 
 
 BRIEFING_MAX = 600
-# A whole line: optional markdown (>, *, _), the speaker emoji, then quoted text.
-_SPEAKER_LINE = re.compile(r'^[\s>*_]*\U0001F50A\uFE0F?[\s*_]*["\u201C\u201D](.+)["\u201C\u201D][\s*_]*$')
+# A whole line: optional markdown (*, _; never a > quote), the speaker emoji, then quoted text.
+_SPEAKER_LINE = re.compile(r'^[\s*_]*\U0001F50A\uFE0F?[\s*_]*["\u201C\u201D](.+)["\u201C\u201D][\s*_]*$')
 
 
 def extract_briefing(message: str) -> Optional[str]:
-    """The text of the last 🔊 "..." line, capped at BRIEFING_MAX, or None."""
-    for line in reversed(message.splitlines()):
-        match = _SPEAKER_LINE.match(line)
-        if match:
-            return match.group(1).strip()[:BRIEFING_MAX].rstrip() or None
-    return None
+    """The text of the final 🔊 "..." line, capped at BRIEFING_MAX, or None.
+
+    Only the last non-blank line of the message counts, and not when it sits
+    inside a fenced code block.
+    """
+    lines = message.splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if not lines:
+        return None
+    match = _SPEAKER_LINE.match(lines[-1])
+    if not match:
+        return None
+    fences = sum(1 for line in lines[:-1] if line.lstrip().startswith(("```", "~~~")))
+    if fences % 2:
+        return None
+    return match.group(1).strip()[:BRIEFING_MAX].rstrip() or None
 
 
 def _speak_turn_end(payload: str, settings: Settings) -> None:

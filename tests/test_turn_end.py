@@ -33,8 +33,32 @@ class ExtractTest(IsolatedCase):
 
     def test_accepts_curly_quotes_markdown_and_spacing(self):
         self.assertEqual(pv.extract_briefing('---\n  **🔊 “warm: All done.”**  '), "warm: All done.")
-        self.assertEqual(pv.extract_briefing('> 🔊️ "dry: Quoted "inner" words."'),
+        self.assertEqual(pv.extract_briefing('🔊️ "dry: Quoted "inner" words."'),
                          'dry: Quoted "inner" words.')
+
+    def test_only_the_final_non_blank_line_counts(self):
+        self.assertEqual(pv.extract_briefing('text\n---\n🔊 "calm: last."\n\n  \n'), "calm: last.")
+        self.assertIsNone(pv.extract_briefing('🔊 "calm: not last."\nand then some more text'))
+        self.assertIsNone(pv.extract_briefing('🔊 "calm: first"\nmore text\n🔊 "pleased: second one." trailing'))
+
+    def test_a_quoted_line_is_not_a_briefing(self):
+        self.assertIsNone(pv.extract_briefing('The user wrote:\n> 🔊 "dry: Not mine."'))
+
+    def test_a_line_inside_a_fenced_block_is_not_a_briefing(self):
+        self.assertIsNone(pv.extract_briefing('Example:\n```\n---\n🔊 "calm: example"\n```'))
+        self.assertIsNone(pv.extract_briefing('Example:\n```text\n🔊 "calm: unclosed example"'))
+        self.assertIsNone(pv.extract_briefing('~~~\n🔊 "calm: tilde fence"'))
+        self.assertEqual(pv.extract_briefing('```\ncode\n```\n🔊 "calm: after a closed block."'),
+                         "calm: after a closed block.")
+
+    def test_the_on_demand_confirmation_format_is_ignored(self):
+        self.assertIsNone(pv.extract_briefing('Done.\n---\nSpoken: "calm: already spoken on demand."'))
+
+    def test_codex_skill_and_briefing_agree_on_the_confirmation_format(self):
+        base = os.path.join(os.path.dirname(SCRIPT), os.pardir)
+        for rel in ("skills/speak/SKILL.md", "briefing-codex.md"):
+            with open(os.path.join(base, rel), encoding="utf-8") as f:
+                self.assertIn('Spoken: "<', f.read(), rel)
 
     def test_nothing_without_a_speaker_line(self):
         self.assertIsNone(pv.extract_briefing("All done, no briefing here."))
