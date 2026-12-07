@@ -27,7 +27,7 @@ What has been tested:
 - Hermes was verified to install and load from a local clone on Hermes 0.19.0, but not yet from GitHub and not in a real session. The GitHub install folder name and the update and remove commands come from Hermes's docs and source. On Hermes 0.19.0 only approval prompts speak; clarify and sudo prompts need a newer Hermes. On a messaging gateway (Telegram, Discord) Hermes plays no greeting and gives no spoken briefings.
 - The Claude Code plugin was installed from the marketplace into a clean configuration directory: the cached copy is identical to the repository's plugin folder, `scripts/run` is executable there, and the skills carry `${CLAUDE_PLUGIN_ROOT}` where the permission rules need it. The prompt-free briefing was verified live with a plugin loaded from a cache-shaped folder on Claude Code 2.1.337; a signed-in session on a real marketplace install has not been run yet (see the checklist under Releases).
 - The fallback for other agents has not been run inside a real third-party agent, and its pinned download works only once the release tag exists.
-- The Codex desktop app and Windows are untested.
+- The Codex desktop app, Windows and macOS are untested (the macOS skip of the system Python stub is tested with stubs on Linux only).
 
 ## Sign-in by link
 
@@ -110,7 +110,7 @@ PINGVOICE_ORIGIN=My Project
 
 PingVoice's requests identify themselves as `PingVoice/<version>`. If a command prints "PingVoice refused the request (HTTP 403)", your copy of the plugin is out of date: update it (see Updating below) and try again.
 
-If a command prints "PingVoice could not verify the server's certificate", Python does not trust the certificate store on your machine. On macOS with Python from python.org, run `Install Certificates.command` (in `/Applications/Python 3.x`); behind a company proxy, set `SSL_CERT_FILE` to your CA bundle. Hooks stay silent about this, but the session greeting shows the line once a day.
+If a command prints "PingVoice could not verify the server's certificate", Python does not trust the certificate store on your machine. On macOS with Python from python.org, run `Install Certificates.command` (in `/Applications/Python 3.x`); behind a company proxy, set `SSL_CERT_FILE` to your CA bundle. Hooks stay silent about this, but the session-start hook passes the line to the agent once a day, so the agent can tell you (the same mechanism as the sign-in hint; it is not spoken).
 
 The TTS Summary output style reads your name from the `PINGVOICE_USER_NAME` environment variable only; a name set with `config set name` is used by greetings and by Codex and Hermes briefings, but not by that style (reading it would need a permission prompt on every session).
 
