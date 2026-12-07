@@ -109,30 +109,17 @@ def _frontmatter_value(content: str, key: str) -> str:
 
 
 def on_session_start(session_id=None, model=None, platform=None, **kwargs):
-    try:
-        if platform in LOCAL_PLATFORMS:
-            _spawn("hook", "session-start")
-    except Exception:
-        pass
+    if platform in LOCAL_PLATFORMS:
+        _spawn("hook", "session-start")
 
 
-def _needs_input(**kwargs):
-    try:
-        now = time.monotonic()
-        if now - _last_needs_input[0] < NEEDS_INPUT_WINDOW:
-            return
-        _last_needs_input[0] = now
-        _spawn("hook", "needs-input")
-    except Exception:
-        pass
-
-
-def on_human_input_request(**kwargs):
-    _needs_input(**kwargs)
-
-
-def pre_approval_request(**kwargs):
-    _needs_input(**kwargs)
+def needs_input(**kwargs):
+    """on_human_input_request and pre_approval_request: one alert per prompt."""
+    now = time.monotonic()
+    if now - _last_needs_input[0] < NEEDS_INPUT_WINDOW:
+        return
+    _last_needs_input[0] = now
+    _spawn("hook", "needs-input")
 
 
 def pre_llm_call(session_id=None, user_message=None, conversation_history=None,
@@ -163,6 +150,6 @@ def register(ctx):
         except Exception as exc:
             log.warning("pingvoice: could not register skill %s: %s", name, exc)
     ctx.register_hook("on_session_start", on_session_start)
-    ctx.register_hook("on_human_input_request", on_human_input_request)
-    ctx.register_hook("pre_approval_request", pre_approval_request)
+    ctx.register_hook("on_human_input_request", needs_input)
+    ctx.register_hook("pre_approval_request", needs_input)
     ctx.register_hook("pre_llm_call", pre_llm_call)

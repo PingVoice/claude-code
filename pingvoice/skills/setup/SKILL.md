@@ -10,13 +10,17 @@ Connect PingVoice to this agent so it can speak aloud in the user's browser (the
 
 ## Launcher
 
-This SKILL.md sits in `<plugin>/skills/setup/`. The launcher is `<directory containing this SKILL.md>/../../scripts/run` (`run.cmd` on Windows without a POSIX shell). If a `scripts` folder sits next to this SKILL.md (the skill was installed on its own), the launcher is `<directory containing this SKILL.md>/scripts/run` instead. Resolve it to an absolute path.
+This SKILL.md sits in `<plugin>/skills/setup/`. The launcher is `<plugin>/scripts/run` (`run.cmd` on Windows without a POSIX shell).
+
+**Find the launcher** relative to the directory containing this SKILL.md: go up two levels and into scripts, so the launcher is `<directory containing this SKILL.md>/../../scripts/run`. If a `scripts` folder sits next to this SKILL.md (the skill was installed on its own), the launcher is `<directory containing this SKILL.md>/scripts/run` instead. Resolve it to an absolute path.
 
 **Claude Code only:** the plugin root is `${CLAUDE_PLUGIN_ROOT}`, so the launcher is exactly `${CLAUDE_PLUGIN_ROOT}/scripts/run` (already resolved to an absolute path in this text). Use that path as written, without `..`: it is what the permission rule matches.
 
-Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes, `generic` for any other agent. Every command below is `"<launcher>" --agent <agent-id> <subcommand>`. Never print, log or ask for an API key.
+Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes, `generic` for any other agent.
 
-In Codex, the default sandbox blocks the network and the PingVoice settings directory, so run `login`, `config set` and `speak` with escalated permissions (network access and write access to the settings directory).
+Every command below is `"<launcher>" --agent <agent-id> <subcommand>`. Never print, log or ask for an API key.
+
+In Codex, the default sandbox blocks the network and the PingVoice settings directory, so run PingVoice commands with escalated permissions (network access and write access to the PingVoice settings directory).
 
 ## Steps
 

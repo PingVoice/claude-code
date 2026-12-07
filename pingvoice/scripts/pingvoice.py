@@ -7,40 +7,43 @@ launcher: ``run --agent <id> <subcommand> ...``.
 Never prints, logs or passes the API key on a command line.
 """
 
-import argparse
-import contextlib
-import http.client
-import io
+# Hooks run on every agent turn, so argparse, the network stack (http.client,
+# urllib, ssl, email), tempfile, random and socket are imported only where
+# they are used: a hook that sends nothing never pays for them.
+from __future__ import annotations
+
 import json
 import math
 import os
-import random
 import re
-import socket
 import sys
-import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+import types
+from typing import TYPE_CHECKING, Any, Dict, List, NamedTuple, Optional, Tuple
+
+if TYPE_CHECKING:
+    import argparse
 
 VERSION = "1.1.0"  # must equal the version in every plugin manifest (tests check)
 DEFAULT_BASE_URL = "https://pingvoice.io"
+# id -> (display name, True when a hook speaks the briefing from the final
+# message's speaker line instead of the agent running the speak skill).
 AGENTS = {
-    "claude-code": "Claude Code",
-    "codex": "Codex",
-    "hermes": "Hermes",
-    "generic": "Agent",
+    "claude-code": ("Claude Code", False),
+    "codex": ("Codex", True),
+    "hermes": ("Hermes", False),
+    "generic": ("Agent", False),
 }
 NOT_SIGNED_IN = "Not signed in. Run the PingVoice setup skill."
 
 
 # ---------------------------------------------------------------- settings
 
-@dataclass
-class Settings:
+def display_name(agent: str) -> str:
+    return AGENTS.get(agent, AGENTS["generic"])[0]
+
+
+class Settings(NamedTuple):
     agent: str
     key: Optional[str]
     key_source: Optional[str]  # 'project' | 'env' | 'config' | None
@@ -118,14 +121,22 @@ def read_config() -> Tuple[Dict[str, Any], bool]:
     return data, False
 
 
-def _write_json_atomic(path: str, data: Dict[str, Any], **dump_args: Any) -> None:
-    """Write JSON to path with mode 600 via a temp file, in a 700 directory."""
-    directory = os.path.dirname(path)
+def _ensure_config_dir(directory: Optional[str] = None) -> str:
+    """Create the settings directory private (700) and return it."""
+    directory = directory or config_dir()
     os.makedirs(directory, mode=0o700, exist_ok=True)
     try:
         os.chmod(directory, 0o700)
     except OSError:
         pass
+    return directory
+
+
+def _write_json_atomic(path: str, data: Dict[str, Any], **dump_args: Any) -> None:
+    """Write JSON to path with mode 600 via a temp file, in a 700 directory."""
+    import tempfile
+
+    directory = _ensure_config_dir(os.path.dirname(path))
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".pv-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -146,18 +157,22 @@ def _write_config(data: Dict[str, Any]) -> None:
 
 
 def _agents_of(data: Dict[str, Any]) -> Dict[str, Any]:
+    """The `agents` table of the config, created in `data` when missing or invalid."""
     agents = data.get("agents")
-    return agents if isinstance(agents, dict) else {}
+    if not isinstance(agents, dict):
+        agents = data["agents"] = {}
+    return agents
+
+
+def _agent_entry(data: Dict[str, Any], agent: str) -> Dict[str, Any]:
+    """This agent's settings dict (the live one in `data`), or {} when absent or invalid."""
+    entry = _agents_of(data).get(agent)
+    return entry if isinstance(entry, dict) else {}
 
 
 def save_agent(agent: str, **fields: Any) -> None:
     data, _ = read_config()
-    agents = _agents_of(data)
-    entry = agents.get(agent)
-    entry = dict(entry) if isinstance(entry, dict) else {}
-    entry.update(fields)
-    agents[agent] = entry
-    data["agents"] = agents
+    _agents_of(data)[agent] = dict(_agent_entry(data, agent), **fields)
     _write_config(data)
 
 
@@ -167,20 +182,23 @@ def save_shared(**fields: Any) -> None:
     _write_config(data)
 
 
+def _is_control(c: str) -> bool:
+    return ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or c in "\u2028\u2029"
+
+
+def _has_control(text: str) -> bool:
+    return any(_is_control(c) for c in text)
+
+
 def clean_name(name: str) -> str:
     """The name ends up in the agent's context: no control characters, 60 characters at most."""
     return "".join(c for c in name if not _is_control(c)).strip()[:60]
 
 
-def _is_control(c: str) -> bool:
-    return ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or c in "\u2028\u2029"
-
-
 def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
     project = read_project_env(project_dir)
     data, corrupt = read_config()
-    entry = _agents_of(data).get(agent)
-    entry = entry if isinstance(entry, dict) else {}
+    entry = _agent_entry(data, agent)
 
     def pick(var: str, from_file: Any) -> Tuple[str, Optional[str]]:
         for source, value in (("project", project.get(var)), ("env", os.environ.get(var)),
@@ -201,7 +219,7 @@ def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
         key_source=key_source,
         name=name,
         voice=voice,
-        origin=project.get("PINGVOICE_ORIGIN") or AGENTS.get(agent, AGENTS["generic"]),
+        origin=project.get("PINGVOICE_ORIGIN") or display_name(agent),
         briefings=entry.get("briefings") is True,
         base_url=base_url,
         notify_url=os.environ.get("PINGVOICE_API_URL") or base_url + "/api/notify",
@@ -219,14 +237,22 @@ def key_is_valid(key: Optional[str]) -> bool:
     return bool(key) and all(33 <= ord(c) <= 126 for c in key)
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Never follow a redirect: it would forward the Authorization header."""
-
-    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
-        return None
+_OPENER = None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+def _opener() -> Any:
+    """The shared URL opener, built on first use. It never follows a redirect,
+    which would forward the Authorization header to another host."""
+    global _OPENER
+    if _OPENER is None:
+        import urllib.request
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+                return None
+
+        _OPENER = urllib.request.build_opener(_NoRedirect)
+    return _OPENER
 
 
 def user_agent(agent: str) -> str:
@@ -249,6 +275,12 @@ def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str], agent
     Never raises for a request-path problem and never exposes exception text,
     which could contain request headers.
     """
+    import http.client
+    import socket
+    import urllib.error
+    import urllib.request
+
+    timeouts = (socket.timeout, TimeoutError)  # distinct classes before Python 3.10
     all_headers = {"Content-Type": "application/json", "Accept": "application/json",
                    "User-Agent": user_agent(agent)}
     all_headers.update(headers)
@@ -256,7 +288,7 @@ def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str], agent
         request = urllib.request.Request(
             url, data=json.dumps(payload).encode("utf-8"), method="POST", headers=all_headers)
         try:
-            with _OPENER.open(request, timeout=timeout) as response:
+            with _opener().open(request, timeout=timeout) as response:
                 return response.status, response.read(), ""
         except urllib.error.HTTPError as e:
             try:
@@ -264,14 +296,11 @@ def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str], agent
             finally:
                 e.close()
     except urllib.error.URLError as e:
-        return None, b"", "timeout" if isinstance(e.reason, _TIMEOUTS) else "network"
-    except _TIMEOUTS:
+        return None, b"", "timeout" if isinstance(e.reason, timeouts) else "network"
+    except timeouts:
         return None, b"", "timeout"
     except (OSError, ValueError, http.client.HTTPException):
         return None, b"", "network"
-
-
-_TIMEOUTS = (socket.timeout, TimeoutError)
 
 
 def _json_object(body: bytes) -> Dict[str, Any]:
@@ -335,11 +364,9 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _has_control(text: str) -> bool:
-    return any(_is_control(c) for c in text)
-
-
 def _same_origin(url: str, base: str) -> bool:
+    import urllib.parse
+
     try:
         a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
         return bool(a.scheme) and a.scheme == b.scheme and a.netloc.lower() == b.netloc.lower()
@@ -379,6 +406,10 @@ def _read_pending(agent: str) -> Optional[Dict[str, Any]]:
     return data
 
 
+def _valid_token_response(token: Any, device: Any) -> bool:
+    return isinstance(token, str) and key_is_valid(token) and isinstance(device, str) and not _has_control(device)
+
+
 def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
     """Poll the token endpoint until approved, denied or expired."""
     agent = settings.agent
@@ -395,7 +426,7 @@ def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
                 token, device = body.get("token"), body.get("device_name")
                 if device is None:
                     device = pending.get("device_name") or ""
-                if not (isinstance(token, str) and key_is_valid(token) and isinstance(device, str)) or _has_control(device):
+                if not _valid_token_response(token, device):
                     _clear_pending(agent)
                     print(BAD_RESPONSE)
                     return 1
@@ -405,7 +436,7 @@ def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
                 except Exception as e:
                     print("Signed in, but the key could not be saved: %s. Run setup again." % (getattr(e, "strerror", None) or e))
                     return 1
-                print("Connected as %s on %s." % (AGENTS.get(agent, AGENTS["generic"]), device))
+                print("Connected as %s on %s." % (display_name(agent), device))
                 return 0
             error = body.get("error")
             if status == 400 and error == "access_denied":
@@ -438,6 +469,8 @@ def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
             print("No pending sign-in. Run login first.")
             return 1
         return _poll(settings, pending)
+
+    import socket
 
     device = socket.gethostname()
     result = _post_json(settings.base_url + "/api/agent/authorize", {"agent": agent, "device_name": device}, agent)
@@ -521,6 +554,8 @@ HOOK_MESSAGES = {
 
 
 def pick_message(event: str, name: str) -> str:
+    import random
+
     plain, named = HOOK_MESSAGES[event]
     messages = list(plain)
     if name:
@@ -532,17 +567,15 @@ def briefing_path() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "briefing.md")
 
 
-# Agents whose briefing is spoken by a hook from the final message's 🔊 line,
-# not by the agent running the speak skill. Their "Order of work" section
-# comes from briefing-<agent>.md; everything above it is shared.
+# Agents whose briefing a hook speaks (see AGENTS) take their "Order of work"
+# section from briefing-<agent>.md; everything above it is shared.
 DELIVERY_HEADING = "\n## Order of work"
-HOOK_SPOKEN_BRIEFINGS = ("codex",)
 
 
 def briefing_text(agent: str) -> str:
     with open(briefing_path(), encoding="utf-8") as f:
         text = f.read().rstrip("\n")
-    if agent in HOOK_SPOKEN_BRIEFINGS:
+    if AGENTS.get(agent, AGENTS["generic"])[1]:
         shared = text.split(DELIVERY_HEADING)[0]
         delivery = os.path.join(os.path.dirname(briefing_path()), "briefing-%s.md" % agent)
         with open(delivery, encoding="utf-8") as f:
@@ -552,7 +585,7 @@ def briefing_text(agent: str) -> str:
 
 BRIEFING_MAX = 600
 # A whole line: optional markdown (*, _; never a > quote), the speaker emoji, then quoted text.
-_SPEAKER_LINE = re.compile(r'^[\s*_]*\U0001F50A\uFE0F?[\s*_]*["\u201C\u201D](.+)["\u201C\u201D][\s*_]*$')
+_SPEAKER_LINE = r'^[\s*_]*\U0001F50A\uFE0F?[\s*_]*["\u201C\u201D](.+)["\u201C\u201D][\s*_]*$'
 
 
 def extract_briefing(message: str) -> Optional[str]:
@@ -566,7 +599,7 @@ def extract_briefing(message: str) -> Optional[str]:
         lines.pop()
     if not lines:
         return None
-    match = _SPEAKER_LINE.match(lines[-1])
+    match = re.match(_SPEAKER_LINE, lines[-1])
     if not match:
         return None
     fences = sum(1 for line in lines[:-1] if line.lstrip().startswith(("```", "~~~")))
@@ -575,17 +608,21 @@ def extract_briefing(message: str) -> Optional[str]:
     return match.group(1).strip()[:BRIEFING_MAX].rstrip() or None
 
 
-def _speak_turn_end(payload: str, settings: Settings) -> None:
-    """Stop hook: speak the briefing line of the final message. Never prints."""
-    if not (settings.key and settings.briefings):
-        return
+def _speak_turn_end(payload: str, args: argparse.Namespace) -> None:
+    """Stop hook: speak the briefing line of the final message. Never prints.
+
+    Returns before loading settings (or a project .env) when there is nothing to speak.
+    """
     try:
         data = json.loads(payload)
     except ValueError:
         return
     message = data.get("last_assistant_message") if isinstance(data, dict) else None
     briefing = extract_briefing(message) if isinstance(message, str) else None
-    if briefing:
+    if not briefing:
+        return
+    settings = load_settings(args.agent)
+    if settings.key and settings.briefings:
         send(settings, briefing, timeout=TURN_END_TIMEOUT)
 
 
@@ -598,18 +635,19 @@ def _print_hint_once_a_day(agent: str) -> None:
         pass
     print(HINT_TEXT)
     try:
-        os.makedirs(config_dir(), mode=0o700, exist_ok=True)
+        _ensure_config_dir()
         with open(stamp, "w"):
             pass
     except OSError:
         pass
 
 
-def _run_hook(args: argparse.Namespace, settings: Settings) -> None:
+def _run_hook(args: argparse.Namespace) -> None:
     payload = "" if sys.stdin.isatty() else sys.stdin.read()
     if args.event == "turn-end":
-        _speak_turn_end(payload, settings)
+        _speak_turn_end(payload, args)
         return
+    settings = load_settings(args.agent)
     if not settings.key:
         _print_hint_once_a_day(settings.agent)
         return
@@ -620,10 +658,10 @@ def _run_hook(args: argparse.Namespace, settings: Settings) -> None:
             print("The user's name is %s." % settings.name)
 
 
-def cmd_hook(args: argparse.Namespace, settings: Settings) -> int:
+def cmd_hook(args: argparse.Namespace) -> int:
     """Hooks never block or break the agent: exit 0, silent on failure."""
     try:
-        _run_hook(args, settings)
+        _run_hook(args)
     except Exception:
         pass
     return 0
@@ -674,15 +712,16 @@ def cmd_config_set(args: argparse.Namespace, settings: Settings) -> int:
 
 def cmd_logout(args: argparse.Namespace, settings: Settings) -> int:
     data, _ = read_config()
-    if isinstance(_agents_of(data).get(args.agent), dict) and "key" in _agents_of(data)[args.agent]:
-        agents = _agents_of(data)
-        del agents[args.agent]["key"]
-        data["agents"] = agents
+    entry = _agent_entry(data, args.agent)
+    if "key" in entry:
+        del entry["key"]
         _write_config(data)
     return 0
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser() -> "argparse.ArgumentParser":
+    import argparse
+
     parser = argparse.ArgumentParser(prog="pingvoice", description="PingVoice agent client")
     parser.add_argument("--agent", default="generic", choices=sorted(AGENTS))
     sub = parser.add_subparsers(dest="command", required=True)
@@ -708,13 +747,32 @@ def build_parser() -> argparse.ArgumentParser:
     login.set_defaults(func=cmd_login)
 
     hook = sub.add_parser("hook", help="run an agent hook (always exits 0)")
-    hook.add_argument("event", choices=sorted(list(HOOK_MESSAGES) + ["turn-end"]))
+    hook.add_argument("event", choices=HOOK_EVENTS)
     hook.add_argument("--context", action="store_true", help="also print the briefing when briefings are on")
-    hook.set_defaults(func=cmd_hook)
 
     logout = sub.add_parser("logout", help="remove this agent's key")
     logout.set_defaults(func=cmd_logout)
     return parser
+
+
+HOOK_EVENTS = sorted(list(HOOK_MESSAGES) + ["turn-end"])
+
+
+def _parse_hook_call(tokens: List[str]) -> Optional[types.SimpleNamespace]:
+    """Parse `[--agent <id>] hook <event> [--context]` without argparse (hooks must start fast).
+
+    Anything else, such as a newer hooks file's event or flag, is None: the
+    caller then exits 0 silently rather than breaking the agent.
+    """
+    rest = list(tokens)
+    agent = "generic"
+    if rest[:1] == ["--agent"] and len(rest) > 1:
+        agent, rest = rest[1], rest[2:]
+    if agent not in AGENTS or rest[:1] != ["hook"] or len(rest) < 2 or rest[1] not in HOOK_EVENTS:
+        return None
+    if any(flag != "--context" for flag in rest[2:]):
+        return None
+    return types.SimpleNamespace(agent=agent, command="hook", event=rest[1], context=len(rest) > 2)
 
 
 def _is_hook_call(argv: List[str]) -> bool:
@@ -744,21 +802,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     _use_utf8()
     tokens = sys.argv[1:] if argv is None else argv
     if _is_hook_call(tokens):
-        # A newer hooks file may pass events or flags this script lacks: never break the agent.
-        try:
-            with contextlib.redirect_stderr(io.StringIO()):
-                args = build_parser().parse_args(tokens)
-        except SystemExit:
-            return 0
-    else:
-        args = build_parser().parse_args(tokens)
-    try:
-        settings = load_settings(args.agent, None)
-    except Exception:
-        if args.command == "hook":
-            return 0
-        raise
-    return args.func(args, settings)
+        args = _parse_hook_call(tokens)
+        return cmd_hook(args) if args else 0
+    args = build_parser().parse_args(tokens)
+    return args.func(args, load_settings(args.agent))
 
 
 if __name__ == "__main__":

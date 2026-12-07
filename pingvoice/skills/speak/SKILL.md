@@ -26,7 +26,7 @@ Run this to speak (replace the path with the resolved absolute path and `<agent-
 
 If it prints `Not signed in`, tell the user to run the PingVoice setup skill.
 
-In Codex, the default sandbox blocks the network, so run this command with escalated permissions (network access).
+In Codex, the default sandbox blocks the network and the PingVoice settings directory, so run PingVoice commands with escalated permissions (network access and write access to the PingVoice settings directory).
 
 Start the message with an emotion prefix, e.g. `excited: All forty tests pass!`. PingVoice sends the emotion to the voice as its speaking style, so it is performed, not read aloud, whatever the message length. Use one lowercase emotion word followed by a colon and a space. PingVoice recognises common emotions (all of those listed below, plus words like happy, grateful, relieved, reassuring, encouraging, concerned, frustrated); any other prefix, such as `Note:`, is spoken as part of the message.
 
