@@ -172,7 +172,7 @@ def clean_name(name: str) -> str:
 
 
 def _is_control(c: str) -> bool:
-    return ord(c) < 32 or 0x7F <= ord(c) <= 0x9F
+    return ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or c in "\u2028\u2029"
 
 
 def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:

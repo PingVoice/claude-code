@@ -1,7 +1,7 @@
 ---
 name: speak
 description: Speak a message aloud via PingVoice TTS. Use after completing coding tasks to announce what you accomplished, when summarizing work you've done, or when the user asks to hear something spoken.
-allowed-tools: Bash(*/scripts/run" --agent * speak *), Bash(*/scripts/run --agent * speak *), Bash(*/scripts/run.cmd" --agent * speak *), Bash(*/scripts/run.cmd --agent * speak *)
+allowed-tools: Bash(*/scripts/run" --agent claude-code speak *), Bash(*/scripts/run --agent claude-code speak *), Bash(*/scripts/run.cmd" --agent claude-code speak *), Bash(*/scripts/run.cmd --agent claude-code speak *)
 argument-hint: [message]
 ---
 

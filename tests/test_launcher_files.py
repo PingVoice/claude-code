@@ -1,5 +1,6 @@
 import os
 import re
+import subprocess
 import unittest
 
 from helpers import HERE
@@ -24,22 +25,68 @@ class LineEndingTest(unittest.TestCase):
 
     def test_gitattributes_pins_the_line_endings(self):
         text = read_bytes(HERE, "..", ".gitattributes").decode()
-        for rule in ("*.cmd text eol=crlf", "pingvoice/scripts/run text eol=lf", "*.py text eol=lf", "*.md text eol=lf"):
+        for rule in ("*.cmd -text", "pingvoice/scripts/run text eol=lf", "*.py text eol=lf", "*.md text eol=lf"):
             self.assertIn(rule, text.splitlines())
 
 
 class SkillPermissionTest(unittest.TestCase):
-    def allowed(self, skill):
-        text = read_bytes(SKILLS, skill, "SKILL.md").decode()
-        return re.search(r"^allowed-tools: (.*)$", text, re.M).group(1)
+    L = "/opt/plugin/pingvoice/scripts/run"
 
-    def test_setup_allows_only_the_subcommands_it_uses(self):
-        rules = self.allowed("setup")
-        for sub in ("status", "login", "config set", "speak"):
-            self.assertIn("--agent * %s" % sub, rules)
-        self.assertNotIn('run" --agent *)', rules)
-        self.assertNotIn("run --agent *)", rules)
-        self.assertNotIn("logout", rules)
+    def patterns(self, skill):
+        text = read_bytes(SKILLS, skill, "SKILL.md").decode()
+        line = re.search(r"^allowed-tools: (.*)$", text, re.M).group(1)
+        rules = re.findall(r"Bash\(([^)]*)\)", line)
+        self.assertTrue(rules)
+        return rules
+
+    @staticmethod
+    def matches(pattern, command):
+        # Claude Code's `*` matches any characters, spaces included.
+        regex = ".*".join(re.escape(part) for part in pattern.split("*"))
+        return re.fullmatch(regex, command, re.S) is not None
+
+    def allowed(self, skill, command):
+        return any(self.matches(p, command) for p in self.patterns(skill))
+
+    def test_matcher_behaves_like_a_glob(self):
+        self.assertTrue(self.matches("a * c", "a b b c"))
+        self.assertFalse(self.matches("a b", "a b c"))
+
+    def test_prescribed_commands_match(self):
+        for q in ('"%s"' % self.L, self.L, '"%s.cmd"' % self.L, self.L + ".cmd"):
+            for sub in ("status", "login", "login --no-wait", "login --resume", 'speak "cheerful: hi"'):
+                self.assertTrue(self.allowed("setup", "%s --agent claude-code %s" % (q, sub)), (q, sub))
+            self.assertTrue(self.allowed("speak", '%s --agent claude-code speak "calm: test"' % q), q)
+
+    def test_extra_tokens_and_other_subcommands_do_not_match(self):
+        bad = [
+            '"%s" --agent claude-code logout status',
+            '"%s" --agent x hook turn-end speak y',
+            '"%s" --agent a logout login z',
+            '"%s" --agent claude-code logout',
+            '"%s" --agent claude-code status extra',
+            '"%s" --agent claude-code config set name x',
+            '"%s" --agent codex status',
+            '"%s" --agent claude-code hook session-start',
+        ]
+        for template in bad:
+            self.assertFalse(self.allowed("setup", template % self.L), template)
+        for template in bad + ['"%s" --agent claude-code status', '"%s" --agent claude-code login']:
+            self.assertFalse(self.allowed("speak", template % self.L), template)
+
+
+class BlobLineEndingTest(unittest.TestCase):
+    def test_run_cmd_blob_in_head_is_crlf(self):
+        try:
+            proc = subprocess.run(["git", "show", "HEAD:pingvoice/scripts/run.cmd"], cwd=HERE,
+                                  capture_output=True)
+        except OSError:
+            self.skipTest("git not available")
+        if proc.returncode != 0:
+            self.skipTest("not a git checkout")
+        data = proc.stdout
+        self.assertEqual(data.count(b"\n"), data.count(b"\r\n"))
+        self.assertGreater(data.count(b"\r\n"), 5)
 
 
 if __name__ == "__main__":
