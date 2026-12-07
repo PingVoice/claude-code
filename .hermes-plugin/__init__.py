@@ -32,7 +32,10 @@ LOCAL_PLATFORMS = (None, "", "cli", "tui", "desktop", "acp", "local")
 NEEDS_INPUT_WINDOW = 3.0
 SKILLS = ("speak", "setup")
 
+HINT = "PingVoice is installed but not signed in. Run the PingVoice setup skill to connect it."
+
 _last_needs_input = [0.0]
+_hint_shown = [False]
 
 
 def _root() -> Path:
@@ -64,11 +67,25 @@ def _run(*args: str):
     return proc if proc.returncode == 0 else None
 
 
-def _briefings_on() -> bool:
+def _spawn(*args: str) -> None:
+    """Start the launcher detached and return at once, so Hermes never waits."""
+    try:
+        subprocess.Popen(
+            [_launcher(), "--agent", AGENT, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except Exception:
+        pass
+
+
+def _status_lines() -> list:
     proc = _run("status")
     if proc is None:
-        return False
-    return any(line.strip() == "briefings: on" for line in (proc.stdout or "").splitlines())
+        return []
+    return [line.strip() for line in (proc.stdout or "").splitlines()]
 
 
 def _briefing_text():
@@ -94,7 +111,7 @@ def _frontmatter_value(content: str, key: str) -> str:
 def on_session_start(session_id=None, model=None, platform=None, **kwargs):
     try:
         if platform in LOCAL_PLATFORMS:
-            _run("hook", "session-start")
+            _spawn("hook", "session-start")
     except Exception:
         pass
 
@@ -105,7 +122,7 @@ def _needs_input(**kwargs):
         if now - _last_needs_input[0] < NEEDS_INPUT_WINDOW:
             return
         _last_needs_input[0] = now
-        _run("hook", "needs-input")
+        _spawn("hook", "needs-input")
     except Exception:
         pass
 
@@ -121,10 +138,17 @@ def pre_approval_request(**kwargs):
 def pre_llm_call(session_id=None, user_message=None, conversation_history=None,
                  is_first_turn=None, model=None, platform=None, **kwargs):
     try:
-        if is_first_turn and platform != "subagent" and _briefings_on():
-            text = _briefing_text()
-            if text:
-                return {"context": text}
+        if is_first_turn and platform != "subagent":
+            lines = _status_lines()
+            if "signed_in: no" in lines:
+                # Hermes discards hook output, so tell the model to say it.
+                if not _hint_shown[0]:
+                    _hint_shown[0] = True
+                    return {"context": HINT}
+            elif "briefings: on" in lines and platform in LOCAL_PLATFORMS:
+                text = _briefing_text()
+                if text:
+                    return {"context": text}
     except Exception:
         pass
     return None

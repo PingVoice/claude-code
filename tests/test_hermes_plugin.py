@@ -69,9 +69,14 @@ class HermesPluginTest(unittest.TestCase):
         )
         self.assertNotIn("requires_env", manifest)
 
-    @mock.patch("subprocess.run")
-    def test_session_start_is_skipped_on_gateway_and_subagent(self, run):
-        seen = self.calls(run)
+    def spawned(self, popen):
+        seen = []
+        popen.side_effect = lambda cmd, **kw: seen.append((cmd, kw))
+        return seen
+
+    @mock.patch("subprocess.Popen")
+    def test_session_start_is_skipped_on_gateway_and_subagent(self, popen):
+        seen = self.spawned(popen)
         hook = self.ctx.hooks["on_session_start"]
         for platform in ("telegram", "discord", "slack", "subagent"):
             hook(session_id="s", model="m", platform=platform)
@@ -81,20 +86,45 @@ class HermesPluginTest(unittest.TestCase):
         self.assertEqual(len(seen), 6)
         cmd, kwargs = seen[0]
         self.assertEqual(cmd[1:], ["--agent", "hermes", "hook", "session-start"])
-        self.assertEqual(kwargs["timeout"], 6)
 
-    @mock.patch("subprocess.run")
-    def test_needs_input_events_call_the_hook(self, run):
-        seen = self.calls(run)
+    @mock.patch("subprocess.Popen")
+    def test_alert_hooks_are_detached_and_never_wait(self, popen):
+        seen = self.spawned(popen)
+        self.ctx.hooks["on_session_start"](platform="cli")
+        self.ctx.hooks["pre_approval_request"](command="x")
+        self.assertEqual(len(seen), 2)
+        for _, kw in seen:
+            self.assertIs(kw["stdin"], subprocess.DEVNULL)
+            self.assertIs(kw["stdout"], subprocess.DEVNULL)
+            self.assertIs(kw["stderr"], subprocess.DEVNULL)
+            self.assertTrue(kw["start_new_session"])
+
+    @mock.patch("subprocess.Popen")
+    def test_needs_input_events_call_the_hook(self, popen):
+        seen = self.spawned(popen)
         self.ctx.hooks["on_human_input_request"](kind="clarify", platform="cli")
         self.assertEqual(seen[0][0][1:], ["--agent", "hermes", "hook", "needs-input"])
         # The same prompt can raise both events: speak once.
         self.ctx.hooks["pre_approval_request"](command="rm x", surface="cli")
         self.assertEqual(len(seen), 1)
 
-    @mock.patch("subprocess.run")
-    def test_approval_request_alone_calls_the_hook(self, run):
-        seen = self.calls(run)
+    @mock.patch("subprocess.Popen")
+    def test_needs_input_dedupe_window_is_three_seconds(self, popen):
+        seen = self.spawned(popen)
+        clock = [100.0]
+        with mock.patch("time.monotonic", side_effect=lambda: clock[0]):
+            hook = self.ctx.hooks["on_human_input_request"]
+            hook(kind="clarify")
+            clock[0] = 102.9
+            hook(kind="clarify")
+            self.assertEqual(len(seen), 1)
+            clock[0] = 103.1
+            hook(kind="clarify")
+            self.assertEqual(len(seen), 2)
+
+    @mock.patch("subprocess.Popen")
+    def test_approval_request_alone_calls_the_hook(self, popen):
+        seen = self.spawned(popen)
         self.ctx.hooks["pre_approval_request"](command="rm x", surface="cli")
         self.assertEqual(len(seen), 1)
 
@@ -113,6 +143,23 @@ class HermesPluginTest(unittest.TestCase):
         self.assertIsNone(hook(is_first_turn=True, platform="cli"))
 
     @mock.patch("subprocess.run")
+    def test_pre_llm_call_gives_no_briefing_on_gateways(self, run):
+        self.calls(run, status="signed_in: yes\nbriefings: on\n")
+        hook = self.ctx.hooks["pre_llm_call"]
+        for platform in ("telegram", "discord", "slack"):
+            self.assertIsNone(hook(is_first_turn=True, platform=platform))
+        self.assertIsNotNone(hook(is_first_turn=True, platform="cli"))
+
+    @mock.patch("subprocess.run")
+    def test_not_signed_in_returns_the_hint_once(self, run):
+        self.calls(run, status="signed_in: no\nkey: not valid, expired\nbriefings: on\n")
+        hook = self.ctx.hooks["pre_llm_call"]
+        hint = "PingVoice is installed but not signed in. Run the PingVoice setup skill to connect it."
+        self.assertEqual(hook(is_first_turn=True, platform="cli"), {"context": hint})
+        self.assertIsNone(hook(is_first_turn=True, platform="cli"))
+        self.assertIsNone(hook(is_first_turn=False, platform="cli"))
+
+    @mock.patch("subprocess.run")
     def test_hook_failures_never_raise(self, run):
         for failure in (
             OSError("no launcher"),
@@ -120,9 +167,10 @@ class HermesPluginTest(unittest.TestCase):
             RuntimeError("boom"),
         ):
             run.side_effect = failure
-            self.ctx.hooks["on_session_start"](platform="cli")
-            self.ctx.hooks["on_human_input_request"](kind="sudo", platform="cli")
-            self.ctx.hooks["pre_approval_request"](command="x")
+            with mock.patch("subprocess.Popen", side_effect=failure):
+                self.ctx.hooks["on_session_start"](platform="cli")
+                self.ctx.hooks["on_human_input_request"](kind="sudo", platform="cli")
+                self.ctx.hooks["pre_approval_request"](command="x")
             self.assertIsNone(self.ctx.hooks["pre_llm_call"](is_first_turn=True, platform="cli"))
         run.side_effect = None
         run.return_value = completed("error\n", returncode=1)
