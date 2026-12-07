@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PingVoice agent client: settings, speak, status.
+"""PingVoice agent client: settings, speak, status, login.
 
 Dependency-free (Python 3.8+ standard library only). Invoke through the
 launcher: ``run --agent <id> <subcommand> ...``.
@@ -10,8 +10,10 @@ Never prints, logs or passes the API key on a command line.
 import argparse
 import json
 import os
+import socket
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -236,6 +238,146 @@ def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, s
     return False, "Error: HTTP %d" % status
 
 
+# ------------------------------------------------------------------- login
+
+# Injectable for tests: wall clock and sleep.
+_now = time.time
+_sleep = time.sleep
+
+ALREADY_SET = "An API key is already set in your environment, so sign-in is not needed."
+
+
+def _post_json(url: str, payload: Dict[str, Any], timeout: float = 10) -> Optional[Tuple[int, Dict[str, Any]]]:
+    """POST JSON without auth. Returns (status, body), or None on a network error."""
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status, body = response.status, response.read()
+    except urllib.error.HTTPError as e:
+        status, body = e.code, e.read()
+        e.close()
+    except (OSError, ValueError):
+        return None
+    try:
+        parsed = json.loads(body.decode("utf-8"))
+    except ValueError:
+        parsed = {}
+    return status, parsed if isinstance(parsed, dict) else {}
+
+
+def _pending_path(agent: str) -> str:
+    return os.path.join(config_dir(), "pending-%s.json" % agent)
+
+
+def _write_pending(agent: str, data: Dict[str, Any]) -> None:
+    directory = config_dir()
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    fd = os.open(_pending_path(agent), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        os.chmod(_pending_path(agent), 0o600)
+        json.dump(data, f)
+
+
+def _clear_pending(agent: str) -> None:
+    try:
+        os.unlink(_pending_path(agent))
+    except OSError:
+        pass
+
+
+def _read_pending(agent: str) -> Optional[Dict[str, Any]]:
+    try:
+        with open(_pending_path(agent), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    ok = isinstance(data, dict) and data.get("device_code") and data.get("expires_at")
+    return data if ok else None
+
+
+def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
+    """Poll the token endpoint until approved, denied or expired."""
+    agent = settings.agent
+    interval = max(1, int(pending.get("interval") or 3))
+    expires_at = float(pending["expires_at"])
+    url = settings.base_url + "/api/agent/token"
+    while True:
+        if _now() >= expires_at:
+            break
+        result = _post_json(url, {"device_code": pending["device_code"]})
+        if result is not None:
+            status, body = result
+            if status == 200 and body.get("token"):
+                save_agent(agent, key=body["token"])
+                _clear_pending(agent)
+                device = body.get("device_name") or pending.get("device_name") or ""
+                print("Connected as %s on %s." % (AGENTS.get(agent, AGENTS["generic"]), device))
+                return 0
+            error = body.get("error")
+            if status == 400 and error == "access_denied":
+                _clear_pending(agent)
+                print("Sign-in was denied.")
+                return 2
+            if status == 400 and error == "expired_token":
+                break
+            retryable = status in (429,) or status >= 500 or (status == 400 and error == "authorization_pending")
+            if not retryable:
+                _clear_pending(agent)
+                print("Error: sign-in failed (HTTP %d)." % status)
+                return 1
+        if _now() + interval >= expires_at:
+            break
+        _sleep(interval)
+    _clear_pending(agent)
+    print("The sign-in link expired. Run login again.")
+    return 3
+
+
+def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
+    if settings.key and settings.key_source in ("env", "project"):
+        print(ALREADY_SET)
+        return 0
+    agent = settings.agent
+    if args.resume:
+        pending = _read_pending(agent)
+        if pending is None:
+            print("No pending sign-in. Run login first.")
+            return 1
+        return _poll(settings, pending)
+
+    device = socket.gethostname()
+    result = _post_json(settings.base_url + "/api/agent/authorize", {"agent": agent, "device_name": device})
+    if result is None:
+        print("Error: Could not connect to PingVoice.")
+        return 1
+    status, body = result
+    needed = ("device_code", "user_code", "verification_uri_complete")
+    if status != 200 or not all(isinstance(body.get(k), str) and body[k] for k in needed):
+        print("Error: could not start sign-in (HTTP %d)." % status)
+        return 1
+    print("Open this link to connect PingVoice:")
+    print(body["verification_uri_complete"])
+    print("Code: %s" % body["user_code"])
+    pending = {
+        "device_code": body["device_code"],
+        "device_name": device,
+        "interval": body.get("interval") or 3,
+        "expires_at": _now() + float(body.get("expires_in") or 600),
+    }
+    if args.no_wait:
+        _write_pending(agent, pending)
+        print("Run login --resume once the link is approved.")
+        return 0
+    print("Waiting for approval...")
+    sys.stdout.flush()
+    return _poll(settings, pending)
+
+
 # ------------------------------------------------------------- subcommands
 
 def cmd_speak(args: argparse.Namespace, settings: Settings) -> int:
@@ -299,6 +441,11 @@ def build_parser() -> argparse.ArgumentParser:
     cset.add_argument("field", choices=["briefings", "name", "voice"])
     cset.add_argument("value")
     cset.set_defaults(func=cmd_config_set)
+
+    login = sub.add_parser("login", help="sign in by link")
+    login.add_argument("--no-wait", action="store_true", help="print the link and exit")
+    login.add_argument("--resume", action="store_true", help="finish a --no-wait sign-in")
+    login.set_defaults(func=cmd_login)
 
     logout = sub.add_parser("logout", help="remove this agent's key")
     logout.set_defaults(func=cmd_logout)

@@ -5,9 +5,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 class FakeServer:
-    def __init__(self, status=202, body=None):
+    def __init__(self, status=202, body=None, routes=None):
         self.status = status
         self.body = body if body is not None else {"message_id": "m-1"}
+        # routes: {path: [(status, body) | "drop", ...]}; each path serves its
+        # list in order and repeats the last item. "drop" closes the socket
+        # without answering (a network error for the client).
+        self.routes = {k: list(v) for k, v in (routes or {}).items()}
         self.requests = []
         outer = self
 
@@ -20,8 +24,16 @@ class FakeServer:
                     "headers": {k.lower(): v for k, v in self.headers.items()},
                     "body": json.loads(raw.decode("utf-8")) if raw else None,
                 })
-                payload = json.dumps(outer.body).encode("utf-8")
-                self.send_response(outer.status)
+                status, body = outer.status, outer.body
+                queue = outer.routes.get(self.path)
+                if queue:
+                    item = queue.pop(0) if len(queue) > 1 else queue[0]
+                    if item == "drop":
+                        self.close_connection = True
+                        return
+                    status, body = item
+                payload = json.dumps(body).encode("utf-8")
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
