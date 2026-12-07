@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""PingVoice agent client: settings, speak, status.
+
+Dependency-free (Python 3.8+ standard library only). Invoke through the
+launcher: ``run --agent <id> <subcommand> ...``.
+
+Never prints, logs or passes the API key on a command line.
+"""
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
+
+DEFAULT_BASE_URL = "https://pingvoice.io"
+AGENTS = {
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "hermes": "Hermes",
+    "generic": "Agent",
+}
+NOT_SIGNED_IN = "Not signed in. Run the PingVoice setup skill."
+
+
+# ---------------------------------------------------------------- settings
+
+@dataclass
+class Settings:
+    agent: str
+    key: Optional[str]
+    key_source: Optional[str]  # 'project' | 'env' | 'config' | None
+    name: str
+    voice: str
+    origin: str
+    briefings: bool
+    base_url: str
+    notify_url: str
+    config_corrupt: bool = False
+
+
+def config_dir() -> str:
+    explicit = os.environ.get("PINGVOICE_CONFIG_DIR")
+    if explicit:
+        return explicit
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        return os.path.join(xdg, "pingvoice")
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return os.path.join(os.environ["APPDATA"], "pingvoice")
+    return os.path.join(os.path.expanduser("~"), ".config", "pingvoice")
+
+
+def config_path() -> str:
+    return os.path.join(config_dir(), "config.json")
+
+
+def parse_env(text: str) -> Dict[str, str]:
+    """Parse KEY=VALUE lines: optional `export`, quotes, # comments, blanks."""
+    values = {}  # type: Dict[str, str]
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        if "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if not key:
+            continue
+        if value[:1] in ("'", '"'):
+            end = value.find(value[0], 1)
+            value = value[1:end] if end != -1 else value[1:]
+        else:
+            hash_at = value.find(" #")
+            if hash_at != -1:
+                value = value[:hash_at].rstrip()
+        values[key] = value
+    return values
+
+
+def read_project_env(project_dir: Optional[str]) -> Dict[str, str]:
+    directory = project_dir or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    try:
+        with open(os.path.join(directory, ".env"), encoding="utf-8") as f:
+            return parse_env(f.read())
+    except (OSError, UnicodeDecodeError):
+        return {}
+
+
+def read_config() -> Tuple[Dict[str, Any], bool]:
+    """Return (config, corrupt). A missing file is empty, not corrupt."""
+    try:
+        with open(config_path(), encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}, False
+    except (OSError, ValueError):
+        return {}, True
+    if not isinstance(data, dict):
+        return {}, True
+    return data, False
+
+
+def _write_config(data: Dict[str, Any]) -> None:
+    directory = config_dir()
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".config-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, config_path())
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _agents_of(data: Dict[str, Any]) -> Dict[str, Any]:
+    agents = data.get("agents")
+    return agents if isinstance(agents, dict) else {}
+
+
+def save_agent(agent: str, **fields: Any) -> None:
+    data, _ = read_config()
+    agents = _agents_of(data)
+    entry = agents.get(agent)
+    entry = dict(entry) if isinstance(entry, dict) else {}
+    entry.update(fields)
+    agents[agent] = entry
+    data["agents"] = agents
+    _write_config(data)
+
+
+def save_shared(**fields: Any) -> None:
+    data, _ = read_config()
+    data.update(fields)
+    _write_config(data)
+
+
+def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
+    project = read_project_env(project_dir)
+    data, corrupt = read_config()
+    entry = _agents_of(data).get(agent)
+    entry = entry if isinstance(entry, dict) else {}
+
+    def pick(var: str, from_file: Any) -> Tuple[str, Optional[str]]:
+        if project.get(var):
+            return project[var], "project"
+        if os.environ.get(var):
+            return os.environ[var], "env"
+        if from_file:
+            return str(from_file), "config"
+        return "", None
+
+    key, key_source = pick("PINGVOICE_API_KEY", entry.get("key"))
+    name, _ = pick("PINGVOICE_USER_NAME", data.get("name"))
+    voice, _ = pick("PINGVOICE_API_VOICE_ID", data.get("voice"))
+    base_url = (os.environ.get("PINGVOICE_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+    return Settings(
+        agent=agent,
+        key=key or None,
+        key_source=key_source,
+        name=name,
+        voice=voice,
+        origin=project.get("PINGVOICE_ORIGIN") or AGENTS.get(agent, AGENTS["generic"]),
+        briefings=bool(entry.get("briefings", False)),
+        base_url=base_url,
+        notify_url=os.environ.get("PINGVOICE_API_URL") or base_url + "/api/notify",
+        config_corrupt=corrupt,
+    )
+
+
+# ----------------------------------------------------------------- network
+
+def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, str]:
+    """POST a message to the notify endpoint. Returns (ok, one-line text)."""
+    payload = json.dumps({
+        "message": message,
+        "voice_id": settings.voice or None,
+        "origin": settings.origin,
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        settings.notify_url,
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": "Bearer %s" % settings.key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status, body = response.status, response.read()
+    except urllib.error.HTTPError as e:
+        status, body = e.code, e.read()
+        e.close()
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, TimeoutError):
+            return False, "Error: Request timed out"
+        return False, "Error: Could not connect to API. Is the server running?"
+    except (OSError, ValueError) as e:
+        if "timed out" in str(e):
+            return False, "Error: Request timed out"
+        return False, "Error: %s" % e
+    try:
+        parsed = json.loads(body.decode("utf-8"))
+    except ValueError:
+        parsed = {}
+    if not isinstance(parsed, dict):
+        parsed = {}
+    if status == 202:
+        return True, "Queued: %s" % parsed.get("message_id", "unknown")
+    if status == 401:
+        return False, "Error: Invalid or expired API token"
+    if status == 422:
+        detail = json.dumps(parsed.get("errors", {}), ensure_ascii=False)
+        return False, "Validation error: %s" % detail
+    if status == 429:
+        return False, "Error: Rate limit exceeded (10 requests/minute)"
+    return False, "Error: HTTP %d" % status
+
+
+# ------------------------------------------------------------- subcommands
+
+def cmd_speak(args: argparse.Namespace, settings: Settings) -> int:
+    if not settings.key:
+        print(NOT_SIGNED_IN)
+        return 1
+    ok, line = send(settings, " ".join(args.words))
+    print(line)
+    return 0 if ok else 1
+
+
+def cmd_status(args: argparse.Namespace, settings: Settings) -> int:
+    print("agent: %s" % settings.agent)
+    print("signed_in: %s" % ("yes" if settings.key else "no"))
+    print("key_source: %s" % (settings.key_source or "none"))
+    print("briefings: %s" % ("on" if settings.briefings else "off"))
+    print("name: %s" % settings.name)
+    print("voice: %s" % settings.voice)
+    if settings.config_corrupt:
+        print("config: unreadable (ignored); %s" % config_path())
+    return 0
+
+
+def cmd_config_set(args: argparse.Namespace, settings: Settings) -> int:
+    if args.field == "briefings":
+        value = args.value.strip().lower()
+        if value not in ("on", "off", "true", "false", "yes", "no", "1", "0"):
+            print("Error: briefings must be on or off")
+            return 1
+        save_agent(args.agent, briefings=value in ("on", "true", "yes", "1"))
+    else:
+        save_shared(**{args.field: args.value})
+    return 0
+
+
+def cmd_logout(args: argparse.Namespace, settings: Settings) -> int:
+    data, _ = read_config()
+    if isinstance(_agents_of(data).get(args.agent), dict) and "key" in _agents_of(data)[args.agent]:
+        agents = _agents_of(data)
+        del agents[args.agent]["key"]
+        data["agents"] = agents
+        _write_config(data)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="pingvoice", description="PingVoice agent client")
+    parser.add_argument("--agent", default="generic", choices=sorted(AGENTS))
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    speak = sub.add_parser("speak", help="speak a message aloud")
+    speak.add_argument("words", nargs="+", metavar="word")
+    speak.set_defaults(func=cmd_speak)
+
+    status = sub.add_parser("status", help="show sign-in state and settings")
+    status.set_defaults(func=cmd_status)
+
+    config = sub.add_parser("config", help="change settings")
+    config_sub = config.add_subparsers(dest="config_command", required=True)
+    cset = config_sub.add_parser("set", help="set briefings, name or voice")
+    cset.add_argument("field", choices=["briefings", "name", "voice"])
+    cset.add_argument("value")
+    cset.set_defaults(func=cmd_config_set)
+
+    logout = sub.add_parser("logout", help="remove this agent's key")
+    logout.set_defaults(func=cmd_logout)
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    settings = load_settings(args.agent, None)
+    return args.func(args, settings)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
