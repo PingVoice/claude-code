@@ -1,7 +1,7 @@
 ---
 name: speak
 description: Speak a message aloud via PingVoice TTS. Use after completing coding tasks to announce what you accomplished, when summarizing work you've done, or when the user asks to hear something spoken.
-allowed-tools: Bash(uv run:*)
+allowed-tools: Bash(*/scripts/run --agent * speak:*), Bash(*/scripts/run.cmd --agent * speak:*)
 argument-hint: [message]
 ---
 
@@ -11,16 +11,20 @@ Speak a message to the user using PingVoice text-to-speech. Audio plays in their
 
 ## Command
 
-The skill base directory shown above is `<plugin>/skills/speak`. The TTS script is at `<plugin>/scripts/api_tts.py`.
+The skill base directory shown above is `<plugin>/skills/speak`. The launcher is `<plugin>/scripts/run` (`run.cmd` on Windows without a POSIX shell).
 
-**Derive the script path** from the base directory by going up two levels and into scripts:
+**Derive the launcher path** from the base directory by going up two levels and into scripts:
 - Base directory: (shown in "Base directory for this skill" above)
-- Script path: `<base_directory>/../../scripts/api_tts.py`
+- Launcher path: `<base_directory>/../../scripts/run`
 
-Run this to speak (replace the path with the resolved absolute path):
+Pass the `--agent` id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes.
+
+Run this to speak (replace the path with the resolved absolute path and the id with yours):
 ```bash
-uv run "<resolved_script_path>" "<emotion>: <message>"
+"<resolved_launcher_path>" --agent claude-code speak "<emotion>: <message>"
 ```
+
+If it prints `Not signed in`, tell the user to run the PingVoice setup skill.
 
 Start the message with an emotion prefix, e.g. `excited: All forty tests pass!`. PingVoice sends the emotion to the voice as its speaking style, so it is performed, not read aloud, whatever the message length. Use one lowercase emotion word followed by a colon and a space. PingVoice recognises common emotions (all of those listed below, plus words like happy, grateful, relieved, reassuring, encouraging, concerned, frustrated); any other prefix, such as `Note:`, is spoken as part of the message.
 

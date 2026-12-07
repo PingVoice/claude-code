@@ -5,7 +5,7 @@
         "matcher": "",
         "hooks": [{
           "type": "command",
-          "command": "uv run \"${CLAUDE_PLUGIN_ROOT}/scripts/session_start.py\" --announce"
+          "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run\" --agent claude-code hook session-start"
         }]
       }
     ],
@@ -14,7 +14,7 @@
         "matcher": "",
         "hooks": [{
           "type": "command",
-          "command": "uv run \"${CLAUDE_PLUGIN_ROOT}/scripts/notification.py\" --notify"
+          "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run\" --agent claude-code hook needs-input"
         }]
       }
     ]

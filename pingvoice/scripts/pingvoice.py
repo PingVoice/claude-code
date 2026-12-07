@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PingVoice agent client: settings, speak, status, login.
+"""PingVoice agent client: settings, speak, status, login, hooks.
 
 Dependency-free (Python 3.8+ standard library only). Invoke through the
 launcher: ``run --agent <id> <subcommand> ...``.
@@ -12,6 +12,7 @@ import http.client
 import json
 import math
 import os
+import random
 import socket
 import sys
 import tempfile
@@ -427,6 +428,94 @@ def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
     return _poll(settings, pending)
 
 
+# ------------------------------------------------------------------- hooks
+
+HINT_TEXT = "PingVoice is installed but not signed in. Run the PingVoice setup skill to connect it."
+HINT_INTERVAL = 24 * 60 * 60
+HOOK_TIMEOUT = 5
+
+# {name} is filled in only when a user name is set.
+HOOK_MESSAGES = {
+    "session-start": (
+        [
+            "cheerful: A fresh session is up, so let's start coding.",
+            "relaxed: All set up and ready to go whenever you are.",
+            "energetic: New session, clean slate. Let's build something good today.",
+            "playful: The terminal's all warmed up. So, what are we making?",
+            "upbeat: Back at it again. What should we tackle first?",
+        ],
+        [
+            "cheerful: Hi {name}, the session is ready, so let's start coding.",
+            "warm: Welcome back, {name}. It's good to be working together again.",
+            "relaxed: {name}, everything's set up and ready whenever you are.",
+        ],
+    ),
+    "needs-input": (
+        [
+            "curious: I've hit a question and need your input before going on.",
+            "curious: There's a quick question waiting for you in the terminal.",
+            "patient: I'm paused here until you get a chance to weigh in.",
+            "thoughtful: This one is your call, so I'm waiting on you.",
+            "calm: Standing by for your go-ahead whenever you're ready.",
+        ],
+        [
+            "polite: {name}, I need your input before I can keep going.",
+            "curious: I've got a question for you, {name}, whenever you have a moment.",
+            "friendly: Over to you, {name}. I need a decision to continue.",
+        ],
+    ),
+}
+
+
+def pick_message(event: str, name: str) -> str:
+    plain, named = HOOK_MESSAGES[event]
+    messages = list(plain)
+    if name:
+        messages += [m.format(name=name) for m in named]
+    return random.choice(messages)
+
+
+def briefing_path() -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "briefing.md")
+
+
+def _print_hint_once_a_day(agent: str) -> None:
+    stamp = os.path.join(config_dir(), "hint-%s.stamp" % agent)
+    try:
+        if _now() - os.stat(stamp).st_mtime < HINT_INTERVAL:
+            return
+    except OSError:
+        pass
+    print(HINT_TEXT)
+    try:
+        os.makedirs(config_dir(), mode=0o700, exist_ok=True)
+        with open(stamp, "w"):
+            pass
+    except OSError:
+        pass
+
+
+def _run_hook(args: argparse.Namespace, settings: Settings) -> None:
+    if not sys.stdin.isatty():
+        sys.stdin.read()
+    if not settings.key:
+        _print_hint_once_a_day(settings.agent)
+        return
+    send(settings, pick_message(args.event, settings.name), timeout=HOOK_TIMEOUT)
+    if args.context and args.event == "session-start" and settings.briefings:
+        with open(briefing_path(), encoding="utf-8") as f:
+            print(f.read().rstrip("\n"))
+
+
+def cmd_hook(args: argparse.Namespace, settings: Settings) -> int:
+    """Hooks never block or break the agent: exit 0, silent on failure."""
+    try:
+        _run_hook(args, settings)
+    except Exception:
+        pass
+    return 0
+
+
 # ------------------------------------------------------------- subcommands
 
 def cmd_speak(args: argparse.Namespace, settings: Settings) -> int:
@@ -497,6 +586,11 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--resume", action="store_true", help="finish a --no-wait sign-in")
     login.set_defaults(func=cmd_login)
 
+    hook = sub.add_parser("hook", help="run an agent hook (always exits 0)")
+    hook.add_argument("event", choices=sorted(HOOK_MESSAGES))
+    hook.add_argument("--context", action="store_true", help="also print the briefing when briefings are on")
+    hook.set_defaults(func=cmd_hook)
+
     logout = sub.add_parser("logout", help="remove this agent's key")
     logout.set_defaults(func=cmd_logout)
     return parser
@@ -504,7 +598,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    settings = load_settings(args.agent, None)
+    try:
+        settings = load_settings(args.agent, None)
+    except Exception:
+        if args.command == "hook":
+            return 0
+        raise
     return args.func(args, settings)
 
 

@@ -11,19 +11,22 @@ PingVoice is a Claude Code plugin marketplace that provides text-to-speech audio
 ## Commands
 
 ```bash
+# Run the tests (standard library only, fake local server)
+python3 -m unittest discover -s tests -v
+
 # Test TTS manually
-uv run pingvoice/scripts/api_tts.py "Test message"
+pingvoice/scripts/run --agent claude-code speak "cheerful: Test message"
 
 # Test plugin loading (from repo root)
 claude --plugin-dir pingvoice
 ```
 
-No build/test/lint commands - this is a configuration-only project.
+No build or lint commands.
 
 ## Architecture
 
 ```
-Claude Code Event → Hook (hooks.json) → Python script → PingVoice API → Browser audio
+Claude Code Event → Hook (hooks.json) → scripts/run → pingvoice.py hook → PingVoice API → Browser audio
 ```
 
 **Two-level structure:**
@@ -32,29 +35,18 @@ Claude Code Event → Hook (hooks.json) → Python script → PingVoice API → 
 
 **Key files:**
 - `pingvoice/hooks/hooks.json` - Registers hooks for SessionStart, Notification
-- `pingvoice/scripts/api_tts.py` - Core TTS client (requests + python-dotenv)
+- `pingvoice/scripts/pingvoice.py` - Dependency-free client (stdlib only, Python 3.8+): settings, speak, status, login, hook. Launched through `pingvoice/scripts/run` (`run.cmd` on Windows)
+- `pingvoice/briefing.md` - Spoken-briefing guidance printed by `hook session-start --context`
+- `pingvoice/skills/setup/SKILL.md` - Sign-in and briefings setup
 - `pingvoice/skills/speak/SKILL.md` - Skill definition for `/pingvoice:speak` command
 
-## Hook Script Pattern
+## Hook Pattern
 
-All hook scripts MUST follow this pattern to avoid blocking Claude Code:
-
-```python
-def main():
-    sys.stdin.read()  # Required - consume stdin from hook system
-    # ... do work ...
-
-if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        pass  # Suppress all exceptions
-    sys.exit(0)  # Always exit 0
-```
+Every hook is `pingvoice.py hook <event>`: it reads and discards stdin, gives up on the network after 5 seconds, prints nothing on failure and always exits 0, so it never blocks Claude Code. With no key it prints a one-line sign-in hint at most once a day.
 
 ## Environment Variables
 
-`PINGVOICE_API_KEY` (required) - API authentication token
+`PINGVOICE_API_KEY` - API authentication token (or sign in with the setup skill, which stores a per-agent key in the PingVoice config directory)
 
 Optional: `PINGVOICE_USER_NAME`, `PINGVOICE_API_VOICE_ID`, `PINGVOICE_ORIGIN`
 
@@ -62,9 +54,9 @@ Per-project `.env` files override shell defaults (loaded via `CLAUDE_PROJECT_DIR
 
 ## Adding New Hooks
 
-1. Create script in `pingvoice/scripts/` following the pattern above
+1. Add the event to `HOOK_MESSAGES` in `pingvoice/scripts/pingvoice.py` (and a test in `tests/test_hooks.py`)
 2. Register in `pingvoice/hooks/hooks.json` using `${CLAUDE_PLUGIN_ROOT}` for paths:
    ```json
-   "command": "uv run \"${CLAUDE_PLUGIN_ROOT}/scripts/your_script.py\""
+   "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run\" --agent claude-code hook your-event"
    ```
 3. Available events: SessionStart, Notification, SubagentStop, Stop, PreToolUse, PostToolUse, UserPromptSubmit
