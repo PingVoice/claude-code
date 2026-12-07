@@ -288,6 +288,34 @@ class LoginTest(IsolatedCase):
         self.assertNotIn("Traceback", out)
         self.assertNotIn(SECRET, out)
 
+    def test_token_with_control_characters_is_rejected_before_saving(self):
+        for token in ("abc\r", "ab\x00c", "ab c", "ab\u00e9c"):
+            with FakeServer(routes={AUTH: [authorize_ok()], TOKEN: [(200, {"token": token})]}) as srv:
+                code, out = self.run_login(srv)
+            self.assertEqual(code, 1, repr(token))
+            self.assertIsNone(pv.load_settings("codex", self.project_dir).key)
+            self.assertFalse(os.path.exists(os.path.join(self.config_dir, "config.json")))
+
+    def test_blocking_login_leaves_a_pending_file_so_resume_works_after_a_kill(self):
+        def kill(seconds):
+            raise KeyboardInterrupt
+
+        routes = {AUTH: [authorize_ok()], TOKEN: [PENDING, approved()]}
+        with FakeServer(routes=routes) as srv:
+            with mock.patch.object(pv, "_sleep", kill), self.assertRaises(KeyboardInterrupt):
+                self.run_login(srv)
+            self.assertTrue(os.path.exists(os.path.join(self.config_dir, "pending-codex.json")))
+            code, out = self.run_login(srv, "--resume")
+        self.assertEqual(code, 0)
+        self.assertEqual(pv.load_settings("codex", self.project_dir).key, SECRET)
+
+    def test_save_failure_message_survives_exceptions_without_strerror(self):
+        routes = {AUTH: [authorize_ok()], TOKEN: [approved()]}
+        with FakeServer(routes=routes) as srv, mock.patch.object(pv, "save_agent", side_effect=RuntimeError("boom")):
+            code, out = self.run_login(srv)
+        self.assertEqual(code, 1)
+        self.assertIn("Signed in, but the key could not be saved: boom. Run setup again.", out.splitlines())
+
     def test_settings_file_is_mode_600_after_login(self):
         routes = {AUTH: [authorize_ok()], TOKEN: [approved()]}
         with FakeServer(routes=routes) as srv:

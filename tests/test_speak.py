@@ -1,7 +1,9 @@
 import io
 import os
+import socket
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 from fake_server import FakeServer
 from helpers import IsolatedCase, pv
@@ -9,7 +11,7 @@ from helpers import IsolatedCase, pv
 
 def run(argv):
     out = io.StringIO()
-    with redirect_stdout(out):
+    with redirect_stdout(out), redirect_stderr(out):
         code = pv.main(argv)
     return code, out.getvalue()
 
@@ -69,6 +71,59 @@ class SpeakTest(IsolatedCase):
         self.assertNotIn("secret-key-123", out)
         for line in ("agent: codex", "signed_in: yes", "key_source: config", "briefings: off", "name:", "voice:"):
             self.assertIn(line, out)
+
+    # ---- key hygiene and fixed error messages
+
+    def test_key_with_trailing_cr_from_env_is_stripped_and_works(self):
+        os.environ["PINGVOICE_API_KEY"] = "SECRETKEY123\r"
+        with FakeServer() as srv:
+            os.environ["PINGVOICE_BASE_URL"] = srv.url
+            code, out = run(["--agent", "codex", "speak", "hi"])
+        self.assertEqual(code, 0)
+        self.assertEqual(srv.requests[0]["headers"]["authorization"], "Bearer SECRETKEY123")
+
+    def test_key_with_crlf_in_project_env_and_config_file_is_stripped(self):
+        self.write_project_env("PINGVOICE_API_KEY=PROJKEY1\r\nOTHER=1\r\n")
+        self.assertEqual(pv.load_settings("codex", self.project_dir).key, "PROJKEY1")
+        os.remove(os.path.join(self.project_dir, ".env"))
+        pv.save_agent("codex", key=" FILEKEY1\r\n")
+        self.assertEqual(pv.load_settings("codex", self.project_dir).key, "FILEKEY1")
+
+    def test_key_with_inner_control_or_non_ascii_character_is_not_sent_or_echoed(self):
+        for bad in ("SECRET\x01KEY123", "SECRET\nKEY123", "SECRETKEY\u00e9123", "SECRET KEY123"):
+            os.environ["PINGVOICE_API_KEY"] = bad
+            with FakeServer() as srv:
+                os.environ["PINGVOICE_BASE_URL"] = srv.url
+                code, out = run(["--agent", "codex", "speak", "hi"])
+            self.assertEqual(code, 1, repr(bad))
+            self.assertEqual(out.strip(), "The saved API key is not valid. Run the PingVoice setup skill to sign in again.")
+            self.assertNotIn("SECRET", out)
+            self.assertEqual(srv.requests, [])
+
+    def test_exception_text_from_the_request_path_is_never_printed(self):
+        os.environ["PINGVOICE_API_KEY"] = "SECRETKEY123"
+        with mock.patch.object(pv.urllib.request, "urlopen", side_effect=ValueError("Bearer SECRETKEY123")):
+            code, out = run(["--agent", "codex", "speak", "hi"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("SECRETKEY123", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_garbled_response_is_a_one_line_error(self):
+        os.environ["PINGVOICE_API_KEY"] = "SECRETKEY123"
+        for item in ("truncated-200", "truncated-500", "drop"):
+            with FakeServer(routes={"/api/notify": [item]}) as srv:
+                os.environ["PINGVOICE_BASE_URL"] = srv.url
+                code, out = run(["--agent", "codex", "speak", "hi"])
+            self.assertEqual(code, 1, item)
+            self.assertNotIn("Traceback", out)
+            self.assertEqual(len(out.strip().splitlines()), 1, out)
+
+    def test_socket_timeout_reads_as_a_timeout_on_every_python(self):
+        os.environ["PINGVOICE_API_KEY"] = "SECRETKEY123"
+        for exc in (socket.timeout("timed out"), pv.urllib.error.URLError(socket.timeout("timed out"))):
+            with mock.patch.object(pv.urllib.request, "urlopen", side_effect=exc):
+                code, out = run(["--agent", "codex", "speak", "hi"])
+            self.assertEqual((code, out.strip()), (1, "Error: Request timed out"))
 
 
 if __name__ == "__main__":

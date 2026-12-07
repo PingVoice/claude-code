@@ -22,7 +22,7 @@ Cover these, in whatever order sounds natural:
 - **At most three sentences, about 50 words**, not counting the emotion prefix. Two is often enough. This overrides the speak skill's shorter guideline.
 - Vary sentence shape and opening from one briefing to the next; check your previous briefing. It should sound like a colleague catching the user up, not a status report.
 - Write for the ear: no file paths, URLs, commit hashes, code identifiers or flags. Say "the pricing page", not the filename. At most one or two numbers.
-- Use the user's name sparingly: occasionally, not every time. Light wit is fine after a big win; be plain and direct for errors or bad news. No pet names (darling, love, babe, etc.).
+- Use the user's name only if the context says "The user's name is ..."; then use it sparingly: occasionally, not every time. Without that line, do not use a name. Light wit is fine after a big win; be plain and direct for errors or bad news. No pet names (darling, love, babe, etc.).
 
 Examples of the range (do not copy their shapes):
 - "excited: I fixed the image import, so the Acme website builds cleanly again. Nothing needed from you."

@@ -8,7 +8,9 @@ Never prints, logs or passes the API key on a command line.
 """
 
 import argparse
+import contextlib
 import http.client
+import io
 import json
 import math
 import os
@@ -170,12 +172,11 @@ def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
     entry = entry if isinstance(entry, dict) else {}
 
     def pick(var: str, from_file: Any) -> Tuple[str, Optional[str]]:
-        if project.get(var):
-            return project[var], "project"
-        if os.environ.get(var):
-            return os.environ[var], "env"
-        if from_file:
-            return str(from_file), "config"
+        for source, value in (("project", project.get(var)), ("env", os.environ.get(var)),
+                              ("config", from_file)):
+            value = str(value).strip() if value else ""
+            if value:
+                return value, source
         return "", None
 
     key, key_source = pick("PINGVOICE_API_KEY", entry.get("key"))
@@ -189,7 +190,7 @@ def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
         name=name,
         voice=voice,
         origin=project.get("PINGVOICE_ORIGIN") or AGENTS.get(agent, AGENTS["generic"]),
-        briefings=bool(entry.get("briefings", False)),
+        briefings=entry.get("briefings") is True,
         base_url=base_url,
         notify_url=os.environ.get("PINGVOICE_API_URL") or base_url + "/api/notify",
         config_corrupt=corrupt,
@@ -198,43 +199,68 @@ def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
 
 # ----------------------------------------------------------------- network
 
-def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, str]:
-    """POST a message to the notify endpoint. Returns (ok, one-line text)."""
-    payload = json.dumps({
-        "message": message,
-        "voice_id": settings.voice or None,
-        "origin": settings.origin,
-    }).encode("utf-8")
-    request = urllib.request.Request(
-        settings.notify_url,
-        data=payload,
-        method="POST",
-        headers={
-            "Authorization": "Bearer %s" % settings.key,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-    )
+BAD_KEY = "The saved API key is not valid. Run the PingVoice setup skill to sign in again."
+
+
+def key_is_valid(key: Optional[str]) -> bool:
+    """A usable key is printable ASCII with no spaces."""
+    return bool(key) and all(33 <= ord(c) <= 126 for c in key)
+
+
+def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str],
+               timeout: float) -> Tuple[Optional[int], bytes, str]:
+    """POST JSON. Returns (status, body, failure): failure is '', 'timeout' or 'network'.
+
+    Never raises for a request-path problem and never exposes exception text,
+    which could contain request headers.
+    """
+    all_headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    all_headers.update(headers)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            status, body = response.status, response.read()
-    except urllib.error.HTTPError as e:
-        status, body = e.code, e.read()
-        e.close()
+        request = urllib.request.Request(
+            url, data=json.dumps(payload).encode("utf-8"), method="POST", headers=all_headers)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.status, response.read(), ""
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, e.read(), ""
+            finally:
+                e.close()
     except urllib.error.URLError as e:
-        if isinstance(e.reason, TimeoutError):
-            return False, "Error: Request timed out"
-        return False, "Error: Could not connect to API. Is the server running?"
-    except (OSError, ValueError) as e:
-        if "timed out" in str(e):
-            return False, "Error: Request timed out"
-        return False, "Error: %s" % e
+        return None, b"", "timeout" if isinstance(e.reason, _TIMEOUTS) else "network"
+    except _TIMEOUTS:
+        return None, b"", "timeout"
+    except (OSError, ValueError, http.client.HTTPException):
+        return None, b"", "network"
+
+
+_TIMEOUTS = (socket.timeout, TimeoutError)
+
+
+def _json_object(body: bytes) -> Dict[str, Any]:
     try:
         parsed = json.loads(body.decode("utf-8"))
     except ValueError:
-        parsed = {}
-    if not isinstance(parsed, dict):
-        parsed = {}
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, str]:
+    """POST a message to the notify endpoint. Returns (ok, one-line text)."""
+    if not key_is_valid(settings.key):
+        return False, BAD_KEY
+    status, body, failure = _http_post(
+        settings.notify_url,
+        {"message": message, "voice_id": settings.voice or None, "origin": settings.origin},
+        {"Authorization": "Bearer %s" % settings.key},
+        timeout,
+    )
+    if failure == "timeout":
+        return False, "Error: Request timed out"
+    if failure:
+        return False, "Error: Could not connect to API. Is the server running?"
+    parsed = _json_object(body)
     if status == 202:
         return True, "Queued: %s" % parsed.get("message_id", "unknown")
     if status == 401:
@@ -244,7 +270,7 @@ def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, s
         return False, "Validation error: %s" % detail
     if status == 429:
         return False, "Error: Rate limit exceeded (10 requests/minute)"
-    return False, "Error: HTTP %d" % status
+    return False, "Error: HTTP %s" % status
 
 
 # ------------------------------------------------------------------- login
@@ -260,28 +286,10 @@ ALREADY_SET = "An API key is already set in your environment, so sign-in is not 
 
 def _post_json(url: str, payload: Dict[str, Any], timeout: float = 10) -> Optional[Tuple[int, Dict[str, Any]]]:
     """POST JSON without auth. Returns (status, body), or None on a network error."""
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
-    )
-    try:
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                status, body = response.status, response.read()
-        except urllib.error.HTTPError as e:
-            try:
-                status, body = e.code, e.read()
-            finally:
-                e.close()
-    except (OSError, ValueError, http.client.HTTPException):
+    status, body, failure = _http_post(url, payload, {}, timeout)
+    if failure or status is None:
         return None
-    try:
-        parsed = json.loads(body.decode("utf-8"))
-    except ValueError:
-        parsed = {}
-    return status, parsed if isinstance(parsed, dict) else {}
+    return status, _json_object(body)
 
 
 def _is_number(value: Any) -> bool:
@@ -348,7 +356,7 @@ def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
                 token, device = body.get("token"), body.get("device_name")
                 if device is None:
                     device = pending.get("device_name") or ""
-                if not (isinstance(token, str) and token and isinstance(device, str)) or _has_control(device):
+                if not (isinstance(token, str) and key_is_valid(token) and isinstance(device, str)) or _has_control(device):
                     _clear_pending(agent)
                     print(BAD_RESPONSE)
                     return 1
@@ -356,7 +364,7 @@ def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
                 try:
                     save_agent(agent, key=token)
                 except Exception as e:
-                    print("Signed in, but the key could not be saved: %s. Run setup again." % (e.strerror or e))
+                    print("Signed in, but the key could not be saved: %s. Run setup again." % (getattr(e, "strerror", None) or e))
                     return 1
                 print("Connected as %s on %s." % (AGENTS.get(agent, AGENTS["generic"]), device))
                 return 0
@@ -419,8 +427,13 @@ def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
         "interval": body.get("interval") or 3,
         "expires_at": _now() + float(body.get("expires_in") or 600),
     }
+    try:
+        _write_pending(agent, pending)  # so --resume works if this process is killed
+    except OSError:
+        if args.no_wait:
+            print("Error: could not save the pending sign-in.")
+            return 1
     if args.no_wait:
-        _write_pending(agent, pending)
         print("Run login --resume once the link is approved.")
         return 0
     print("Waiting for approval...")
@@ -505,6 +518,8 @@ def _run_hook(args: argparse.Namespace, settings: Settings) -> None:
     if args.context and args.event == "session-start" and settings.briefings:
         with open(briefing_path(), encoding="utf-8") as f:
             print(f.read().rstrip("\n"))
+        if settings.name:
+            print("The user's name is %s." % settings.name)
 
 
 def cmd_hook(args: argparse.Namespace, settings: Settings) -> int:
@@ -596,8 +611,41 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _is_hook_call(argv: List[str]) -> bool:
+    """True when the first positional argument is `hook`."""
+    skip = False
+    for token in argv:
+        if skip:
+            skip = False
+        elif token == "--agent":
+            skip = True
+        elif not token.startswith("-"):
+            return token == "hook"
+    return False
+
+
+def _use_utf8() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure:
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def main(argv: Optional[List[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    _use_utf8()
+    tokens = sys.argv[1:] if argv is None else argv
+    if _is_hook_call(tokens):
+        # A newer hooks file may pass events or flags this script lacks: never break the agent.
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                args = build_parser().parse_args(tokens)
+        except SystemExit:
+            return 0
+    else:
+        args = build_parser().parse_args(tokens)
     try:
         settings = load_settings(args.agent, None)
     except Exception:

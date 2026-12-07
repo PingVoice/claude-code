@@ -3,7 +3,8 @@
 dir=$(dirname "$0")
 script="$dir/pingvoice.py"
 for py in python3 python; do
-    if command -v "$py" >/dev/null 2>&1; then
+    if command -v "$py" >/dev/null 2>&1 \
+        && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
         exec "$py" "$script" "$@"
     fi
 done

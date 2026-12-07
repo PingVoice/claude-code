@@ -108,6 +108,11 @@ class SettingsTest(IsolatedCase):
         self.assertIsNone(pv.load_settings("codex", self.project_dir).key)
         self.assertEqual(pv.load_settings("codex", self.project_dir).name, "Chris")
 
+    def test_briefings_accepts_only_a_real_true(self):
+        for value, expected in ((True, True), ("false", False), ("off", False), ("true", False), (1, False), (False, False)):
+            pv.save_agent("codex", briefings=value)
+            self.assertIs(pv.load_settings("codex", self.project_dir).briefings, expected, repr(value))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,7 +45,14 @@ class HookTest(IsolatedCase):
         self.assertEqual(proc.returncode, 0)
         self.assertEqual((proc.stdout, proc.stderr), ("", ""))
 
-    def test_hook_returns_within_6_seconds_when_server_hangs(self):
+    def test_hook_gives_the_network_call_a_5_second_timeout(self):
+        os.environ["PINGVOICE_API_KEY"] = "k"
+        with mock.patch.object(pv, "send", return_value=(True, "")) as send:
+            code, out, _ = self.in_process("needs-input")
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(send.call_args[1]["timeout"], 5)
+
+    def test_hook_returns_when_server_hangs(self):
         os.environ["PINGVOICE_API_KEY"] = "k"
         hang = socket.socket()
         hang.bind(("127.0.0.1", 0))
@@ -54,7 +61,40 @@ class HookTest(IsolatedCase):
         proc, elapsed = self.run_hook("needs-input", base_url="http://127.0.0.1:%d" % hang.getsockname()[1])
         self.assertEqual(proc.returncode, 0)
         self.assertEqual((proc.stdout, proc.stderr), ("", ""))
-        self.assertLess(elapsed, 6)
+        self.assertLess(elapsed, 5 + 5)
+
+    def test_hook_with_unknown_event_or_bad_arguments_exits_0_silently(self):
+        for argv in (["future-event"], ["session-start", "--new-flag"], []):
+            proc, _ = self.run_hook(*argv)
+            self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""), argv)
+        proc = subprocess.run([sys.executable, SCRIPT, "--agent", "newagent", "hook", "needs-input"],
+                              input="{}", capture_output=True, text=True, env=dict(os.environ))
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+
+    def test_other_commands_still_fail_loudly_on_bad_arguments(self):
+        proc = subprocess.run([sys.executable, SCRIPT, "--agent", "codex", "speak"],
+                              capture_output=True, text=True, env=dict(os.environ))
+        self.assertEqual(proc.returncode, 2)
+
+    def test_context_appends_the_users_name_only_when_set(self):
+        os.environ["PINGVOICE_API_KEY"] = "k"
+        with FakeServer() as srv:
+            os.environ["PINGVOICE_BASE_URL"] = srv.url
+            pv.save_agent("claude-code", briefings=True)
+            _, out, _ = self.in_process("session-start", "--context")
+            self.assertFalse(out.rstrip().splitlines()[-1].startswith("The user's name is"))
+            os.environ["PINGVOICE_USER_NAME"] = "Chris"
+            _, out, _ = self.in_process("session-start", "--context")
+        self.assertEqual(out.rstrip().splitlines()[-1], "The user's name is Chris.")
+
+    def test_briefing_is_written_as_utf8_whatever_the_console_encoding(self):
+        os.environ["PINGVOICE_API_KEY"] = "k"
+        pv.save_agent("claude-code", briefings=True)
+        env = dict(os.environ, PYTHONIOENCODING="cp1252", PINGVOICE_BASE_URL="http://127.0.0.1:%d" % self.free_port())
+        proc = subprocess.run([sys.executable, SCRIPT, "--agent", "claude-code", "hook", "session-start", "--context"],
+                              input=b"{}", capture_output=True, env=env)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("\U0001F50A", proc.stdout.decode("utf-8"))
 
     def test_hook_without_key_prints_hint_once_per_day(self):
         first, _ = self.run_hook("session-start")

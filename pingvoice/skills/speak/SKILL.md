@@ -1,7 +1,7 @@
 ---
 name: speak
 description: Speak a message aloud via PingVoice TTS. Use after completing coding tasks to announce what you accomplished, when summarizing work you've done, or when the user asks to hear something spoken.
-allowed-tools: Bash(*/scripts/run --agent * speak:*), Bash(*/scripts/run.cmd --agent * speak:*)
+allowed-tools: Bash(*/scripts/run" --agent * speak *), Bash(*/scripts/run --agent * speak *), Bash(*/scripts/run.cmd" --agent * speak *), Bash(*/scripts/run.cmd --agent * speak *)
 argument-hint: [message]
 ---
 
@@ -11,17 +11,15 @@ Speak a message to the user using PingVoice text-to-speech. Audio plays in their
 
 ## Command
 
-The skill base directory shown above is `<plugin>/skills/speak`. The launcher is `<plugin>/scripts/run` (`run.cmd` on Windows without a POSIX shell).
+This SKILL.md sits in `<plugin>/skills/speak/`. The launcher is `<plugin>/scripts/run` (`run.cmd` on Windows without a POSIX shell).
 
-**Derive the launcher path** from the base directory by going up two levels and into scripts:
-- Base directory: (shown in "Base directory for this skill" above)
-- Launcher path: `<base_directory>/../../scripts/run`
+**Find the launcher** relative to the directory containing this SKILL.md: go up two levels and into scripts, so the launcher is `<directory containing this SKILL.md>/../../scripts/run`. Resolve it to an absolute path.
 
-Pass the `--agent` id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes.
+Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes.
 
-Run this to speak (replace the path with the resolved absolute path and the id with yours):
+Run this to speak (replace the path with the resolved absolute path and `<agent-id>` with yours):
 ```bash
-"<resolved_launcher_path>" --agent claude-code speak "<emotion>: <message>"
+"<resolved_launcher_path>" --agent <agent-id> speak "<emotion>: <message>"
 ```
 
 If it prints `Not signed in`, tell the user to run the PingVoice setup skill.

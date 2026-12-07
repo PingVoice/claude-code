@@ -1,7 +1,7 @@
 ---
 name: setup
 description: Connect PingVoice to this agent. Use when the user wants to set up, sign in to, or fix PingVoice, when a hook says PingVoice is not signed in, or when the user wants to turn spoken briefings on or off.
-allowed-tools: Bash(*/scripts/run --agent * status:*), Bash(*/scripts/run --agent * login:*), Bash(*/scripts/run --agent * config set:*), Bash(*/scripts/run --agent * speak:*), Bash(*/scripts/run.cmd --agent * status:*), Bash(*/scripts/run.cmd --agent * login:*), Bash(*/scripts/run.cmd --agent * config set:*), Bash(*/scripts/run.cmd --agent * speak:*)
+allowed-tools: Bash(*/scripts/run" --agent *), Bash(*/scripts/run --agent *), Bash(*/scripts/run.cmd" --agent *), Bash(*/scripts/run.cmd --agent *)
 ---
 
 # PingVoice setup
@@ -10,13 +10,21 @@ Connect PingVoice to this agent so it can speak aloud in the user's browser (the
 
 ## Launcher
 
-The skill base directory shown above is `<plugin>/skills/setup`. The launcher is `<base_directory>/../../scripts/run` (`run.cmd` on Windows without a POSIX shell). Resolve it to an absolute path.
+This SKILL.md sits in `<plugin>/skills/setup/`. The launcher is `<directory containing this SKILL.md>/../../scripts/run` (`run.cmd` on Windows without a POSIX shell). Resolve it to an absolute path.
 
-Pass the `--agent` id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes. Every command below is `"<launcher>" --agent <id> <subcommand>`. Never print, log or ask for an API key.
+Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes. Every command below is `"<launcher>" --agent <agent-id> <subcommand>`. Never print, log or ask for an API key.
 
 ## Steps
 
-1. Run `status`. If it shows `signed_in: yes`, skip to step 3.
-2. Sign in with `login`. It prints a link and a code, then waits for the user to approve in the browser, so run it in a way that can last a few minutes and show the user the link and code as soon as they appear. If your environment cannot keep a long-running command going, run `login --no-wait` instead, show the user the link and code, wait until they say they have approved it, then run `login --resume`. Exit codes: 0 connected, 1 error, 2 denied, 3 expired (run `login` again).
-3. Ask whether they want spoken briefings: a short spoken summary at the end of each turn. Apply the answer with `config set briefings on` or `config set briefings off`. In Claude Code, also tell them to choose "pingvoice:TTS Summary" with `/output-style` for the written side of briefings.
+1. Run `status`.
+   - If it shows `signed_in: yes` with `key_source: env` or `key_source: project`, tell the user their existing API key (from the environment or a project `.env` file) is in use, so no sign-in is needed, and skip to step 3.
+   - If it shows `signed_in: yes` with `key_source: config`, they are already connected: skip to step 3.
+2. Sign in without blocking. Agent shell tools return output only when a command ends and time out after about two minutes, so do not run a plain `login`.
+   1. Run `login --no-wait`. Show the user the link and the code it prints.
+   2. Ask them to open the link and approve, and wait until they say they have.
+   3. Run `login --resume`. If your shell tool times out before it finishes, run `login --resume` again; the pending sign-in is kept for up to 10 minutes.
+   Exit codes: 0 connected, 1 error, 2 denied, 3 expired (start again with `login --no-wait`).
+3. Spoken briefings, a short spoken summary at the end of each turn.
+   - In Claude Code the `briefings` setting does nothing. Ask whether they want briefings and, if so, tell them to choose "pingvoice:TTS Summary" with `/output-style` instead. Do not run `config set briefings`.
+   - In other agents, ask, then apply the answer with `config set briefings on` or `config set briefings off`.
 4. Send a test message: `speak "cheerful: PingVoice is connected and ready."`. Report honestly whether the API accepted it: `Queued: ...` means it was accepted; anything else is an error to show the user. Tell them to keep the PingVoice Dashboard open in a browser tab to hear it.
