@@ -31,8 +31,14 @@ class FakeServer:
                     if item == "drop":
                         self.close_connection = True
                         return
+                    if item in ("truncated-200", "truncated-500"):
+                        # Promises 50 bytes, sends 5: the client sees IncompleteRead.
+                        code = item.split("-")[1]
+                        self.wfile.write(("HTTP/1.1 %s X\r\nContent-Length: 50\r\n\r\nshort" % code).encode())
+                        self.close_connection = True
+                        return
                     status, body = item
-                payload = json.dumps(body).encode("utf-8")
+                payload = json.dumps(body).replace("{base}", outer.url).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))

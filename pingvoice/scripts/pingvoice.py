@@ -8,13 +8,16 @@ Never prints, logs or passes the API key on a command line.
 """
 
 import argparse
+import http.client
 import json
+import math
 import os
 import socket
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
@@ -110,26 +113,31 @@ def read_config() -> Tuple[Dict[str, Any], bool]:
     return data, False
 
 
-def _write_config(data: Dict[str, Any]) -> None:
-    directory = config_dir()
+def _write_json_atomic(path: str, data: Dict[str, Any], **dump_args: Any) -> None:
+    """Write JSON to path with mode 600 via a temp file, in a 700 directory."""
+    directory = os.path.dirname(path)
     os.makedirs(directory, mode=0o700, exist_ok=True)
     try:
         os.chmod(directory, 0o700)
     except OSError:
         pass
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".config-", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".pv-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+            json.dump(data, f, **dump_args)
             f.write("\n")
         os.chmod(tmp, 0o600)
-        os.replace(tmp, config_path())
+        os.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
         except OSError:
             pass
         raise
+
+
+def _write_config(data: Dict[str, Any]) -> None:
+    _write_json_atomic(config_path(), data, indent=2)
 
 
 def _agents_of(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -244,6 +252,8 @@ def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, s
 _now = time.time
 _sleep = time.sleep
 
+BAD_LINK = "The server returned an unexpected sign-in link, so sign-in was stopped."
+BAD_RESPONSE = "Error: the server sent an unexpected sign-in response."
 ALREADY_SET = "An API key is already set in your environment, so sign-in is not needed."
 
 
@@ -256,12 +266,15 @@ def _post_json(url: str, payload: Dict[str, Any], timeout: float = 10) -> Option
         headers={"Content-Type": "application/json", "Accept": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            status, body = response.status, response.read()
-    except urllib.error.HTTPError as e:
-        status, body = e.code, e.read()
-        e.close()
-    except (OSError, ValueError):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                status, body = response.status, response.read()
+        except urllib.error.HTTPError as e:
+            try:
+                status, body = e.code, e.read()
+            finally:
+                e.close()
+    except (OSError, ValueError, http.client.HTTPException):
         return None
     try:
         parsed = json.loads(body.decode("utf-8"))
@@ -270,17 +283,28 @@ def _post_json(url: str, payload: Dict[str, Any], timeout: float = 10) -> Option
     return status, parsed if isinstance(parsed, dict) else {}
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _has_control(text: str) -> bool:
+    return any(ord(c) < 32 or 0x7F <= ord(c) <= 0x9F for c in text)
+
+
+def _same_origin(url: str, base: str) -> bool:
+    try:
+        a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
+        return bool(a.scheme) and a.scheme == b.scheme and a.netloc.lower() == b.netloc.lower()
+    except ValueError:
+        return False
+
+
 def _pending_path(agent: str) -> str:
     return os.path.join(config_dir(), "pending-%s.json" % agent)
 
 
 def _write_pending(agent: str, data: Dict[str, Any]) -> None:
-    directory = config_dir()
-    os.makedirs(directory, mode=0o700, exist_ok=True)
-    fd = os.open(_pending_path(agent), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        os.chmod(_pending_path(agent), 0o600)
-        json.dump(data, f)
+    _write_json_atomic(_pending_path(agent), data)
 
 
 def _clear_pending(agent: str) -> None:
@@ -296,14 +320,21 @@ def _read_pending(agent: str) -> Optional[Dict[str, Any]]:
             data = json.load(f)
     except (OSError, ValueError):
         return None
-    ok = isinstance(data, dict) and data.get("device_code") and data.get("expires_at")
-    return data if ok else None
+    if not isinstance(data, dict):
+        return None
+    if not (isinstance(data.get("device_code"), str) and data["device_code"]):
+        return None
+    if not _is_number(data.get("expires_at")):
+        return None
+    if data.get("interval") is not None and not _is_number(data["interval"]):
+        return None
+    return data
 
 
 def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
     """Poll the token endpoint until approved, denied or expired."""
     agent = settings.agent
-    interval = max(1, int(pending.get("interval") or 3))
+    interval = max(1, float(pending.get("interval") or 3))
     expires_at = float(pending["expires_at"])
     url = settings.base_url + "/api/agent/token"
     while True:
@@ -312,10 +343,20 @@ def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
         result = _post_json(url, {"device_code": pending["device_code"]})
         if result is not None:
             status, body = result
-            if status == 200 and body.get("token"):
-                save_agent(agent, key=body["token"])
+            if status == 200:
+                token, device = body.get("token"), body.get("device_name")
+                if device is None:
+                    device = pending.get("device_name") or ""
+                if not (isinstance(token, str) and token and isinstance(device, str)) or _has_control(device):
+                    _clear_pending(agent)
+                    print(BAD_RESPONSE)
+                    return 1
                 _clear_pending(agent)
-                device = body.get("device_name") or pending.get("device_name") or ""
+                try:
+                    save_agent(agent, key=token)
+                except Exception as e:
+                    print("Signed in, but the key could not be saved: %s. Run setup again." % (e.strerror or e))
+                    return 1
                 print("Connected as %s on %s." % (AGENTS.get(agent, AGENTS["generic"]), device))
                 return 0
             error = body.get("error")
@@ -360,9 +401,17 @@ def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
     if status != 200 or not all(isinstance(body.get(k), str) and body[k] for k in needed):
         print("Error: could not start sign-in (HTTP %d)." % status)
         return 1
+    link, code = body["verification_uri_complete"], body["user_code"]
+    if not _same_origin(link, settings.base_url) or _has_control(link) or _has_control(code):
+        print(BAD_LINK)
+        return 1
+    for field in ("interval", "expires_in"):
+        if body.get(field) is not None and not _is_number(body[field]):
+            print(BAD_RESPONSE)
+            return 1
     print("Open this link to connect PingVoice:")
-    print(body["verification_uri_complete"])
-    print("Code: %s" % body["user_code"])
+    print(link)
+    print("Code: %s" % code)
     pending = {
         "device_code": body["device_code"],
         "device_name": device,
@@ -443,8 +492,9 @@ def build_parser() -> argparse.ArgumentParser:
     cset.set_defaults(func=cmd_config_set)
 
     login = sub.add_parser("login", help="sign in by link")
-    login.add_argument("--no-wait", action="store_true", help="print the link and exit")
-    login.add_argument("--resume", action="store_true", help="finish a --no-wait sign-in")
+    mode = login.add_mutually_exclusive_group()
+    mode.add_argument("--no-wait", action="store_true", help="print the link and exit")
+    mode.add_argument("--resume", action="store_true", help="finish a --no-wait sign-in")
     login.set_defaults(func=cmd_login)
 
     logout = sub.add_parser("logout", help="remove this agent's key")

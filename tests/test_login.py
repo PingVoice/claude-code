@@ -1,9 +1,10 @@
 import io
 import os
+import sys
 import socket
 import stat
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from fake_server import FakeServer
@@ -20,8 +21,8 @@ def authorize_ok(expires_in=600, interval=3):
     return (200, {
         "device_code": DEVICE_CODE,
         "user_code": "KDRT-4827",
-        "verification_uri": "http://x/connect",
-        "verification_uri_complete": "http://x/connect?code=KDRT-4827",
+        "verification_uri": "{base}/connect",
+        "verification_uri_complete": "{base}/connect?code=KDRT-4827",
         "expires_in": expires_in,
         "interval": interval,
     })
@@ -49,7 +50,7 @@ class LoginTest(IsolatedCase):
     def run_login(self, srv, *extra):
         os.environ["PINGVOICE_BASE_URL"] = srv.url
         out = io.StringIO()
-        with redirect_stdout(out):
+        with redirect_stdout(out), redirect_stderr(out):
             code = pv.main(["--agent", "codex", "login", *extra])
         return code, out.getvalue()
 
@@ -60,7 +61,7 @@ class LoginTest(IsolatedCase):
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines(), [
             "Open this link to connect PingVoice:",
-            "http://x/connect?code=KDRT-4827",
+            srv.url + "/connect?code=KDRT-4827",
             "Code: KDRT-4827",
             "Waiting for approval...",
             "Connected as Codex on %s." % socket.gethostname(),
@@ -165,6 +166,134 @@ class LoginTest(IsolatedCase):
         with FakeServer(routes={AUTH: [(429, {"message": "Too Many Attempts."})]}) as srv:
             code, out = self.run_login(srv)
         self.assertEqual(code, 1)
+
+    # ---- hardening
+
+    def assert_stopped_on_bad_link(self, body):
+        with FakeServer(routes={AUTH: [(200, body)]}) as srv:
+            code, out = self.run_login(srv)
+        self.assertEqual(code, 1)
+        self.assertEqual(out.strip(), "The server returned an unexpected sign-in link, so sign-in was stopped.")
+        self.assertFalse(os.path.exists(os.path.join(self.config_dir, "pending-codex.json")))
+
+    def test_link_on_another_host_is_refused(self):
+        body = authorize_ok()[1]
+        body["verification_uri_complete"] = "https://evil.example/connect?code=KDRT-4827"
+        self.assert_stopped_on_bad_link(body)
+
+    def test_link_on_another_scheme_is_refused(self):
+        body = authorize_ok()[1]
+        body["verification_uri_complete"] = "https://127.0.0.1/connect"
+        self.assert_stopped_on_bad_link(body)
+
+    def test_control_characters_in_code_or_link_are_refused(self):
+        for field, value in (("user_code", "KD\x1b[2JRT"), ("verification_uri_complete", "{base}/c\nonnect")):
+            body = authorize_ok()[1]
+            body[field] = value
+            self.assert_stopped_on_bad_link(body)
+
+    def test_control_characters_in_device_name_are_refused(self):
+        bad = (200, {"token": SECRET, "agent": "codex", "device_name": "pc\x1b[31m"})
+        with FakeServer(routes={AUTH: [authorize_ok()], TOKEN: [bad]}) as srv:
+            code, out = self.run_login(srv)
+        self.assertEqual(code, 1)
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn(SECRET, out)
+        self.assertIsNone(pv.load_settings("codex", self.project_dir).key)
+
+    def test_wrong_types_from_authorize_exit_1_cleanly(self):
+        for field, value in (("interval", "soon"), ("expires_in", "later"), ("interval", True),
+                             ("expires_in", [600]), ("device_code", 5), ("user_code", None)):
+            body = authorize_ok()[1]
+            body[field] = value
+            with FakeServer(routes={AUTH: [(200, body)]}) as srv:
+                code, out = self.run_login(srv)
+            self.assertEqual(code, 1, field)
+            self.assertNotIn("Traceback", out)
+            self.assertEqual(len(out.strip().splitlines()), 1, out)
+
+    def test_non_finite_number_from_authorize_exits_1(self):
+        body = authorize_ok()[1]
+        body["expires_in"] = float("inf")
+        with FakeServer(routes={AUTH: [(200, body)]}) as srv:
+            code, out = self.run_login(srv)
+        self.assertEqual(code, 1)
+
+    def test_bad_token_response_exits_1_and_saves_nothing(self):
+        for token in (123, "", None, ["x"], {"a": 1}):
+            with FakeServer(routes={AUTH: [authorize_ok()], TOKEN: [(200, {"token": token})]}) as srv:
+                code, out = self.run_login(srv)
+            self.assertEqual(code, 1, token)
+            self.assertNotIn("Traceback", out)
+            self.assertIn("Error: the server sent an unexpected sign-in response.", out.splitlines())
+            self.assertIsNone(pv.load_settings("codex", self.project_dir).key)
+            self.assertFalse(os.path.exists(os.path.join(self.config_dir, "config.json")))
+
+    def test_garbled_responses_during_polling_are_retried(self):
+        routes = {AUTH: [authorize_ok()], TOKEN: ["truncated-200", "truncated-500", PENDING, approved()]}
+        with FakeServer(routes=routes) as srv:
+            code, out = self.run_login(srv)
+        self.assertEqual(code, 0)
+        self.assertNotIn("Traceback", out)
+        self.assertEqual(len(self.sleeps), 3)
+
+    def test_server_errors_and_rate_limits_are_retried(self):
+        routes = {AUTH: [authorize_ok()],
+                  TOKEN: [(500, {}), (502, {"x": 1}), (429, {"message": "slow down"}), approved()]}
+        with FakeServer(routes=routes) as srv:
+            code, out = self.run_login(srv)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.sleeps), 3)
+
+    def test_unknown_client_error_exits_1_and_removes_pending(self):
+        path = os.path.join(self.config_dir, "pending-codex.json")
+        with FakeServer(routes={AUTH: [authorize_ok()], TOKEN: [(404, {})]}) as srv:
+            self.run_login(srv, "--no-wait")
+            self.assertTrue(os.path.exists(path))
+            code, out = self.run_login(srv, "--resume")
+        self.assertEqual(code, 1)
+        self.assertFalse(os.path.exists(path))
+
+    def test_pending_file_is_private_and_directory_is_700(self):
+        os.makedirs(self.config_dir, mode=0o755)
+        os.chmod(self.config_dir, 0o755)
+        with FakeServer(routes={AUTH: [authorize_ok()]}) as srv:
+            self.run_login(srv, "--no-wait")
+        self.assertEqual(stat.S_IMODE(os.stat(self.config_dir).st_mode), 0o700)
+        self.assertEqual([n for n in os.listdir(self.config_dir) if n.endswith(".tmp")], [])
+
+    def test_corrupt_pending_file_is_treated_as_missing(self):
+        os.makedirs(self.config_dir)
+        path = os.path.join(self.config_dir, "pending-codex.json")
+        for content in ('{"device_code": "x", "expires_at": "soon"}', '{"device_code": 5, "expires_at": 1}',
+                        '{"device_code": "x", "expires_at": 9999999999, "interval": "no"}', "[]", "{"):
+            with open(path, "w") as f:
+                f.write(content)
+            with FakeServer() as srv:
+                code, out = self.run_login(srv, "--resume")
+            self.assertEqual(code, 1, content)
+            self.assertEqual(srv.requests, [])
+
+    def test_no_wait_and_resume_cannot_be_combined(self):
+        with FakeServer() as srv, self.assertRaises(SystemExit) as cm:
+            self.run_login(srv, "--no-wait", "--resume")
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_save_failure_prints_one_line_and_exits_1(self):
+        routes = {AUTH: [authorize_ok()], TOKEN: [approved()]}
+        with FakeServer(routes=routes) as srv, mock.patch.object(pv, "save_agent", side_effect=PermissionError(13, "Permission denied")):
+            code, out = self.run_login(srv)
+        self.assertEqual(code, 1)
+        self.assertIn("Signed in, but the key could not be saved: Permission denied. Run setup again.", out.splitlines())
+        self.assertNotIn("Traceback", out)
+        self.assertNotIn(SECRET, out)
+
+    def test_settings_file_is_mode_600_after_login(self):
+        routes = {AUTH: [authorize_ok()], TOKEN: [approved()]}
+        with FakeServer(routes=routes) as srv:
+            self.run_login(srv)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.config_dir, "config.json")).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.config_dir).st_mode), 0o700)
 
 
 if __name__ == "__main__":
