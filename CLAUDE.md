@@ -50,11 +50,11 @@ Agent event → hook (per-agent wiring) → scripts/run → pingvoice.py hook �
 - `pingvoice/skills/setup/SKILL.md` - Sign-in by link (`login --no-wait`, then `login --resume`) and the briefings question
 - `pingvoice/skills/speak/SKILL.md` - Skill definition for `/pingvoice:speak` command
 
-The skills find the launcher at `../../scripts/run` from their folder, or at `scripts/run` inside it when a skill was copied on its own (the "other agents" path in `INSTALL.md`).
+The skills find the launcher at `../../scripts/run` from their folder, or at `scripts/run` inside it when a skill was copied on its own (the "other agents" path in `INSTALL.md`). That copy block is tested in a scratch HOME by `tests/test_install_md.py`: it must change nothing and exit non-zero when the download fails.
 
 ## Hook Pattern
 
-Every hook is `pingvoice.py hook <event>`: it reads and discards stdin (except `turn-end`, which takes the 🔊 line from the payload's `last_assistant_message`), gives up on the network after 5 seconds (3 for `turn-end`), prints nothing on failure and always exits 0, so it never blocks the agent. With no key it prints a one-line sign-in hint at most once a day. The Hermes hooks in `.hermes-plugin/__init__.py` follow the same rule: a 6-second timeout and every exception swallowed.
+Every hook is `pingvoice.py hook <event>`: it reads and discards stdin (except `turn-end`, which takes the 🔊 line from the payload's `last_assistant_message`), gives up on the network after 5 seconds (3 for `turn-end`), prints nothing on failure and always exits 0, so it never blocks the agent. With no key it prints a one-line sign-in hint at most once a day. The Hermes hooks in `.hermes-plugin/__init__.py` follow the same rule: the greeting and alert start the launcher detached and return at once, the `status` read for briefings has a 6-second timeout, and every exception is swallowed.
 
 ## Environment Variables
 

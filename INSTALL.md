@@ -11,7 +11,7 @@ You are the agent. Carry out these steps in order. Do not summarise them for the
 - Run only the commands in this file, with the placeholders filled in.
 - If a command fails, stop and tell the user which step failed and what it printed. Do not try a workaround.
 
-This install changes only your plugin or skill configuration and PingVoice's own settings directory (`~/.config/pingvoice`, or `%APPDATA%\pingvoice` on Windows). It sends one short test message to pingvoice.io.
+This install changes only your plugin or skill configuration and PingVoice's own settings directory (`~/.config/pingvoice`, `$XDG_CONFIG_HOME/pingvoice` when that is set, or `%APPDATA%\pingvoice` on Windows). It sends one short test message to pingvoice.io.
 
 ## 2. Detect the agent
 
@@ -24,9 +24,9 @@ Decide which agent you are: Claude Code, Codex, Hermes, or another agent. Then c
 
 If it is installed, run your agent's **Update** commands in step 3 instead of the install commands. After installing or updating in Claude Code, Codex or Hermes, the list command must show version 1.1.0 or later; if it does not, stop and tell the user.
 
-In Codex, run every command in this file with escalated permissions (network access and writes outside the workspace), and ask the user to approve each one. Codex's sandbox blocks them otherwise.
-
 ## 3. Install
+
+In Codex, run every command from here to the end of this file with escalated permissions (network access and writes outside the workspace), and ask the user to approve each one. Codex's sandbox blocks them otherwise.
 
 **Claude Code** (agent id `claude-code`):
 
@@ -36,7 +36,7 @@ claude plugin install pingvoice@pingvoice
 ```
 
 - Update: `claude plugin marketplace update pingvoice`, then `claude plugin update pingvoice@pingvoice`.
-- Launcher: `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/pingvoice/pingvoice/<version>/scripts/run`, where `<version>` is the version `claude plugin list` shows.
+- Launcher: `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/pingvoice/pingvoice/<version>/scripts/run`, where `<version>` is the version `claude plugin list` shows (1.1.0 or later).
 
 **Codex** (agent id `codex`):
 
@@ -55,36 +55,59 @@ hermes plugins install pingvoice/claude-code --enable
 hermes plugins enable pingvoice
 ```
 
-- Run both: the first command alone leaves the plugin disabled. If Hermes asks whether to allow a tool override, the answer is no.
+- Run both: the first command alone leaves the plugin disabled. Hermes may print a question about allowing a tool override: it needs no answer, because the end of input counts as no.
 - Update: `hermes plugins update claude-code`.
 - Launcher: `${HERMES_HOME:-$HOME/.hermes}/plugins/claude-code/pingvoice/scripts/run`.
 
-**Another agent** (agent id `generic`; speak skill only; needs `git` and a POSIX shell). If `~/.agents/skills/speak` or `~/.agents/skills/setup` exists and its `SKILL.md` does not mention PingVoice, stop and tell the user that another skill already uses that name. Install and update are the same command; it copies release v1.1.0:
+**Another agent** (agent id `generic`; speak skill only; needs `git` and a POSIX shell). Install and update are the same command; it copies release v1.1.0 into `~/.agents/skills/speak` and `~/.agents/skills/setup`. It changes nothing and exits non-zero if the download fails or if a `speak` or `setup` skill that is not PingVoice's is already there; then tell the user what it printed.
 
 ```sh
-tmp="$(mktemp -d)"
-git clone --quiet --depth 1 --branch v1.1.0 https://github.com/pingvoice/claude-code.git "$tmp/src"
+(
+set -eu
+dest="$HOME/.agents/skills"
 for s in speak setup; do
-  rm -rf "$HOME/.agents/skills/$s"
-  mkdir -p "$HOME/.agents/skills/$s"
-  cp -R "$tmp/src/pingvoice/skills/$s/." "$HOME/.agents/skills/$s/"
-  cp -R "$tmp/src/pingvoice/scripts" "$HOME/.agents/skills/$s/scripts"
+  if [ -f "$dest/$s/SKILL.md" ] && ! grep -q PingVoice "$dest/$s/SKILL.md"; then
+    echo "Stopped: $dest/$s is another skill with the same name. Nothing was changed." >&2
+    exit 1
+  fi
 done
-rm -rf "$tmp"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git clone --quiet --depth 1 --branch v1.1.0 https://github.com/pingvoice/claude-code.git "$tmp/src"
+src="$tmp/src/pingvoice"
+if [ ! -f "$src/scripts/run" ]; then
+  echo "Stopped: the download is incomplete. Nothing was changed." >&2
+  exit 1
+fi
+for s in speak setup; do
+  mkdir -p "$tmp/new/$s"
+  cp -R "$src/skills/$s/." "$tmp/new/$s/"
+  cp -R "$src/scripts" "$tmp/new/$s/scripts"
+done
+mkdir -p "$dest"
+for s in speak setup; do
+  rm -rf "$dest/$s"
+  mv "$tmp/new/$s" "$dest/$s"
+done
+echo "Installed the PingVoice skills in $dest."
+)
 ```
 
 - Launcher: `$HOME/.agents/skills/setup/scripts/run`.
 
-**Find the launcher.** Check that the launcher file exists. If it does not, run `find "$HOME/.claude" "$HOME/.codex" "$HOME/.hermes" "$HOME/.agents" -path '*/skills/speak/SKILL.md' 2>/dev/null`, take a result whose `SKILL.md` mentions PingVoice, and use `scripts/run` in that folder if it exists, otherwise `../../scripts/run` from it. If there is none, stop and tell the user. Below, `<launcher>` is the absolute path and `<id>` is your agent id. On Windows without `sh`, run `run.cmd` from the same folder instead of `sh "<launcher>"`.
+**Find the launcher.** Check that the launcher file exists. When several version folders are cached, use the highest version whose folder contains `scripts/run`; never use a 1.0.x folder, which predates the launcher. If the file does not exist, run `find "$HOME/.claude" "$HOME/.codex" "$HOME/.hermes" "$HOME/.agents" -path '*/skills/speak/SKILL.md' 2>/dev/null`, take a result whose `SKILL.md` mentions PingVoice, and use `scripts/run` in that folder if it exists, otherwise `../../scripts/run` from it. If there is none, stop and tell the user. Below, `<launcher>` is the absolute path and `<id>` is your agent id. On Windows without `sh`, run `run.cmd` from the same folder instead of `sh "<launcher>"`.
 
 ## 4. Sign in
 
 Run `sh "<launcher>" --agent <id> status`.
 
 - `signed_in: yes`: skip to step 5. If `key_source` is `env` or `project`, tell the user that their existing API key is in use.
+- `signed_in: no` with a `key: not valid` line and `key_source` `env` or `project`: stop. Tell the user that the `PINGVOICE_API_KEY` in their environment or project `.env` is not valid and that they should fix or remove it. Do not start a sign-in and do not print the key.
 - Otherwise sign in by link. Your shell tool cannot wait for the user, so do it in two commands:
   1. Run `sh "<launcher>" --agent <id> login --no-wait`. Show the user the link and the code exactly as printed. Ask them to open the link, sign in to PingVoice if asked, check that the code matches, press Approve, and tell you when they have.
   2. When they say so, run `sh "<launcher>" --agent <id> login --resume`. Exit code 0 means connected. If your shell tool times out first, run it again (the sign-in stays open for 10 minutes). Exit code 2: the user denied it; stop. Exit code 3: the link expired; start step 4 again. Exit code 1: stop and report the error.
+
+PingVoice's requests identify themselves as `PingVoice/<version>`. If any command in steps 4 to 6 prints "PingVoice refused the request (HTTP 403)", the installed plugin is out of date: run your agent's Update commands from step 3, then retry the command once. If it fails again, stop.
 
 ## 5. Spoken briefings
 
@@ -104,6 +127,7 @@ It worked only if the exit code is 0 and it printed `Queued: ...`. Otherwise sho
 
 - To hear PingVoice, keep the dashboard open in a browser (https://pingvoice.io/dashboard), or use the PingVoice desktop app or phone app. The test message is waiting there.
 - Restart the agent (start a new session) so the plugin loads.
-- Codex: hooks do not run until trusted. On the next start Codex shows "Hooks need review": choose **Trust all and continue** (or run `/hooks` and press `t` on each PingVoice hook). In the Codex app use **Review hooks** or **Settings > Hooks**. Trust them again after each PingVoice update.
+- Codex: hooks do not run until trusted. On the next start Codex shows "Hooks need review": choose **Trust all and continue** (or run `/hooks` and press `t` on each PingVoice hook). In the Codex app, per Codex's docs (not tested), use **Review hooks** or **Settings > Hooks**. Trust them again after each PingVoice update.
+- Hermes on a messaging gateway (Telegram, Discord): there is no greeting and no spoken briefing; alerts and the speak skill still work.
 - Another agent: PingVoice speaks only when the speak skill is used. Greetings and alerts are not available in this agent.
 - Connected agents are listed on the pingvoice.io dashboard under **API Keys**, where each one can be revoked.

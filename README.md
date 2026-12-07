@@ -24,7 +24,7 @@ The agent follows [INSTALL.md](INSTALL.md). It installs PingVoice with the agent
 What has been tested:
 
 - Claude Code and the Codex CLI were verified live on Linux.
-- Hermes was verified to install and load on Hermes 0.19.0, but it has not been used in a real session yet. On Hermes 0.19.0 only approval prompts speak; clarify and sudo prompts need a newer Hermes. On a messaging gateway (Telegram, Discord) Hermes plays no greeting.
+- Hermes was verified to install and load from a local clone on Hermes 0.19.0, but not yet from GitHub and not in a real session. The GitHub install folder name and the update and remove commands come from Hermes's docs and source. On Hermes 0.19.0 only approval prompts speak; clarify and sudo prompts need a newer Hermes. On a messaging gateway (Telegram, Discord) Hermes plays no greeting and gives no spoken briefings.
 - The Codex desktop app and Windows are untested.
 
 ## Sign-in by link
@@ -53,7 +53,7 @@ A briefing is two or three sentences (about 50 words) that name the project, say
 
 - **Claude Code:** type `/output-style` and choose **pingvoice:TTS Summary**. This style also keeps written replies concise: result first, no narration, full detail on request.
 - **Codex:** the setup asks whether you want briefings. When they are on, the agent ends each substantial reply with a 🔊 line and a PingVoice hook speaks it after the turn, so there are no extra approval prompts. Short answers may have no briefing.
-- **Hermes:** the setup asks; when briefings are on, the agent speaks one at the end of each turn with the speak skill.
+- **Hermes:** the setup asks; when briefings are on, the agent speaks one at the end of each turn with the speak skill. Not on a messaging gateway.
 
 ### Speak skill
 
@@ -104,6 +104,10 @@ PINGVOICE_ORIGIN=My Project
 
 `.env` values override the environment and the settings file.
 
+### Troubleshooting
+
+PingVoice's requests identify themselves as `PingVoice/<version>`. If a command prints "PingVoice refused the request (HTTP 403)", your copy of the plugin is out of date: update it (see Updating below) and try again.
+
 ### Requirements
 
 Python 3.8 or later (`python3`, `python` or `uv` on your PATH). No packages are needed.
@@ -148,7 +152,7 @@ Pasting the install line again also updates PingVoice.
 - **Claude Code:** `claude plugin marketplace update pingvoice`, then `claude plugin update pingvoice@pingvoice`, then restart Claude Code.
 - **Codex:** `codex plugin marketplace upgrade pingvoice`, then `codex plugin add pingvoice@pingvoice`. Trust the hooks again if Codex asks.
 - **Hermes:** `hermes plugins update claude-code`.
-- **Other agents:** run the copy commands for other agents in [INSTALL.md](INSTALL.md) again.
+- **Other agents:** run the command block for other agents in [INSTALL.md](INSTALL.md) again. It changes nothing if the download fails.
 
 ## Uninstalling
 
