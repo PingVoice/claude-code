@@ -26,6 +26,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+VERSION = "1.1.0"  # must equal the version in every plugin manifest (tests check)
 DEFAULT_BASE_URL = "https://pingvoice.io"
 AGENTS = {
     "claude-code": "Claude Code",
@@ -228,14 +229,28 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str],
+def user_agent(agent: str) -> str:
+    # Cloudflare's Browser Integrity Check rejects urllib's default User-Agent.
+    return "PingVoice/%s (%s; +https://pingvoice.io)" % (VERSION, agent)
+
+
+REFUSED = "PingVoice refused the request (HTTP 403). If this keeps happening, update the PingVoice plugin."
+
+
+def _is_blocked(status: Optional[int], parsed: Dict[str, Any]) -> bool:
+    """A 403 that is not our API's JSON is a CDN block page."""
+    return status == 403 and not parsed
+
+
+def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str], agent: str,
                timeout: float) -> Tuple[Optional[int], bytes, str]:
     """POST JSON. Returns (status, body, failure): failure is '', 'timeout' or 'network'.
 
     Never raises for a request-path problem and never exposes exception text,
     which could contain request headers.
     """
-    all_headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    all_headers = {"Content-Type": "application/json", "Accept": "application/json",
+                   "User-Agent": user_agent(agent)}
     all_headers.update(headers)
     try:
         request = urllib.request.Request(
@@ -275,6 +290,7 @@ def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, s
         settings.notify_url,
         {"message": message, "voice_id": settings.voice or None, "origin": settings.origin},
         {"Authorization": "Bearer %s" % settings.key},
+        settings.agent,
         timeout,
     )
     if failure == "timeout":
@@ -282,6 +298,8 @@ def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, s
     if failure:
         return False, "Error: Could not connect to API. Is the server running?"
     parsed = _json_object(body)
+    if _is_blocked(status, parsed):
+        return False, REFUSED
     if status == 202:
         return True, "Queued: %s" % parsed.get("message_id", "unknown")
     if status == 401:
@@ -305,9 +323,9 @@ BAD_RESPONSE = "Error: the server sent an unexpected sign-in response."
 ALREADY_SET = "An API key is already set in your environment, so sign-in is not needed."
 
 
-def _post_json(url: str, payload: Dict[str, Any], timeout: float = 10) -> Optional[Tuple[int, Dict[str, Any]]]:
+def _post_json(url: str, payload: Dict[str, Any], agent: str, timeout: float = 10) -> Optional[Tuple[int, Dict[str, Any]]]:
     """POST JSON without auth. Returns (status, body), or None on a network error."""
-    status, body, failure = _http_post(url, payload, {}, timeout)
+    status, body, failure = _http_post(url, payload, {}, agent, timeout)
     if failure or status is None:
         return None
     return status, _json_object(body)
@@ -370,7 +388,7 @@ def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
     while True:
         if _now() >= expires_at:
             break
-        result = _post_json(url, {"device_code": pending["device_code"]})
+        result = _post_json(url, {"device_code": pending["device_code"]}, agent)
         if result is not None:
             status, body = result
             if status == 200:
@@ -399,7 +417,7 @@ def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
             retryable = status in (429,) or status >= 500 or (status == 400 and error == "authorization_pending")
             if not retryable:
                 _clear_pending(agent)
-                print("Error: sign-in failed (HTTP %d)." % status)
+                print(REFUSED if _is_blocked(status, body) else "Error: sign-in failed (HTTP %d)." % status)
                 return 1
         if _now() + interval >= expires_at:
             break
@@ -422,14 +440,14 @@ def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
         return _poll(settings, pending)
 
     device = socket.gethostname()
-    result = _post_json(settings.base_url + "/api/agent/authorize", {"agent": agent, "device_name": device})
+    result = _post_json(settings.base_url + "/api/agent/authorize", {"agent": agent, "device_name": device}, agent)
     if result is None:
         print("Error: Could not connect to PingVoice.")
         return 1
     status, body = result
     needed = ("device_code", "user_code", "verification_uri_complete")
     if status != 200 or not all(isinstance(body.get(k), str) and body[k] for k in needed):
-        print("Error: could not start sign-in (HTTP %d)." % status)
+        print(REFUSED if _is_blocked(status, body) else "Error: could not start sign-in (HTTP %d)." % status)
         return 1
     link, code = body["verification_uri_complete"], body["user_code"]
     if not _same_origin(link, settings.base_url) or _has_control(link) or _has_control(code):
