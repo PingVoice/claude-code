@@ -1,0 +1,28 @@
+{
+  "name": "pingvoice",
+  "version": "1.0.10",
+  "description": "Voice announcements via PingVoice TTS - audio feedback plays in your browser",
+  "author": {
+    "name": "Chris Bautista"
+  },
+  "homepage": "https://pingvoice.io",
+  "repository": "https://github.com/pingvoice/claude-code",
+  "keywords": [
+    "voice",
+    "tts",
+    "notifications"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks-codex.json",
+  "interface": {
+    "displayName": "PingVoice",
+    "shortDescription": "Hear your agent: spoken alerts and briefings through PingVoice",
+    "developerName": "PingVoice",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://pingvoice.io"
+  }
+}

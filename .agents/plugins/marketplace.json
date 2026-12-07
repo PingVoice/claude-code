@@ -1,0 +1,20 @@
+{
+  "name": "pingvoice",
+  "interface": {
+    "displayName": "PingVoice"
+  },
+  "plugins": [
+    {
+      "name": "pingvoice",
+      "source": {
+        "source": "local",
+        "path": "./pingvoice"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

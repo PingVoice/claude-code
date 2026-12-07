@@ -31,10 +31,12 @@ Claude Code Event → Hook (hooks.json) → scripts/run → pingvoice.py hook �
 
 **Two-level structure:**
 - Repo root (`.claude-plugin/marketplace.json`) - Marketplace manifest listing available plugins
+- Repo root (`.agents/plugins/marketplace.json`) - The same marketplace for Codex
 - `pingvoice/` directory - The actual plugin with hooks, skills, and scripts
 
 **Key files:**
-- `pingvoice/hooks/hooks.json` - Registers hooks for SessionStart, Notification
+- `pingvoice/hooks/hooks.json` - Registers Claude Code hooks for SessionStart, Notification
+- `pingvoice/.codex-plugin/plugin.json` - Codex manifest; its `hooks` field points at `pingvoice/hooks/hooks-codex.json` (SessionStart, PermissionRequest, using `${PLUGIN_ROOT}` and `--agent codex`), so neither agent loads the other's hooks
 - `pingvoice/scripts/pingvoice.py` - Dependency-free client (stdlib only, Python 3.8+): settings, speak, status, login, hook. Launched through `pingvoice/scripts/run` (`run.cmd` on Windows)
 - `pingvoice/briefing.md` - Spoken-briefing guidance printed by `hook session-start --context`
 - `pingvoice/skills/setup/SKILL.md` - Sign-in and briefings setup
