@@ -88,6 +88,40 @@ class SkillPermissionTest(unittest.TestCase):
             self.assertFalse(self.allowed("speak", template.replace("%s", self.L)), template)
 
 
+class SkillConsistencyTest(unittest.TestCase):
+    """Each skill must stand alone, so the shared paragraphs are copies: keep them identical."""
+
+    SHARED_STARTS = ("**Find the launcher**", "**Claude Code only:**", "Pass `--agent <agent-id>`",
+                     "In Codex, the default sandbox")
+
+    def paragraphs(self, skill):
+        text = read_bytes(SKILLS, skill, "SKILL.md").decode()
+        return [p for p in text.split("\n\n")]
+
+    def test_shared_paragraphs_are_word_for_word_identical(self):
+        speak, setup = self.paragraphs("speak"), self.paragraphs("setup")
+        for start in self.SHARED_STARTS:
+            a = [p for p in speak if p.startswith(start)]
+            b = [p for p in setup if p.startswith(start)]
+            self.assertEqual(len(a), 1, start)
+            self.assertEqual(a, b, start)
+
+    COMMANDS = {
+        "speak": ["speak *"],
+        "setup": ["status", "login", "login --no-wait", "login --resume", "speak *"],  # speak: step 4's test message
+    }
+
+    def test_allowed_tools_are_exactly_the_command_set_in_every_launcher_form(self):
+        for skill, commands in self.COMMANDS.items():
+            expected = ["Bash(%s --agent claude-code %s)" % (launcher, command)
+                        for launcher in ('"${CLAUDE_PLUGIN_ROOT}/scripts/run"', "${CLAUDE_PLUGIN_ROOT}/scripts/run",
+                                         '"${CLAUDE_PLUGIN_ROOT}/scripts/run.cmd"', "${CLAUDE_PLUGIN_ROOT}/scripts/run.cmd")
+                        for command in commands]
+            text = read_bytes(SKILLS, skill, "SKILL.md").decode()
+            line = re.search(r"^allowed-tools: (.*)$", text, re.M).group(1)
+            self.assertEqual(line.split(", "), expected, skill)
+
+
 class BlobLineEndingTest(unittest.TestCase):
     def test_run_cmd_blob_in_head_is_crlf(self):
         try:

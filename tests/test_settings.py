@@ -4,7 +4,7 @@ import stat
 import sys
 import unittest
 
-from helpers import IsolatedCase, pv
+from helpers import IsolatedCase, pv, run_main
 
 
 class SettingsTest(IsolatedCase):
@@ -71,14 +71,10 @@ class SettingsTest(IsolatedCase):
             f.write("{not json")
         s = pv.load_settings("codex", self.project_dir)
         self.assertIsNone(s.key)
-        import io
-        from contextlib import redirect_stdout
-        out = io.StringIO()
-        with redirect_stdout(out):
-            code = pv.main(["--agent", "codex", "status"])
+        code, out = run_main(["--agent", "codex", "status"])
         self.assertEqual(code, 0)
-        self.assertIn("signed_in: no", out.getvalue())
-        self.assertIn("config: unreadable", out.getvalue())
+        self.assertIn("signed_in: no", out)
+        self.assertIn("config: unreadable", out)
 
     def test_env_parser_handles_quotes_export_and_comments(self):
         text = (

@@ -1,15 +1,9 @@
 """`hook turn-end`: speak the 🔊 line of the agent's final message (Codex Stop hook)."""
-import io
 import json
 import os
-import socket
-import subprocess
-import sys
-from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-from fake_server import FakeServer
-from helpers import SCRIPT, IsolatedCase, pv
+from helpers import SCRIPT, IsolatedCase, dead_url, pv, run_main, run_script
 
 REPLY = 'Fixed the login page.\n\n---\n🔊 "pleased: The login page works again. Nothing needed from you."'
 
@@ -75,10 +69,7 @@ class ExtractTest(IsolatedCase):
 
 class TurnEndHookTest(IsolatedCase):
     def in_process(self, stdin, agent="codex"):
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err), mock.patch("sys.stdin", io.StringIO(stdin)):
-            code = pv.main(["--agent", agent, "hook", "turn-end"])
-        return code, out.getvalue(), err.getvalue()
+        return run_main(["--agent", agent, "hook", "turn-end"], stdin=stdin)
 
     def setUp(self):
         super().setUp()
@@ -92,45 +83,44 @@ class TurnEndHookTest(IsolatedCase):
 
     def test_sends_only_the_briefing_when_briefings_on(self):
         pv.save_agent("codex", briefings=True)
-        with FakeServer() as srv:
-            os.environ["PINGVOICE_BASE_URL"] = srv.url
-            result = self.in_process(stop_payload(REPLY))
-        self.assertEqual(result, (0, "", ""))
+        srv = self.serve()
+        result = self.in_process(stop_payload(REPLY))
+        self.assertEqual(result, (0, ""))
         self.assertEqual(len(srv.requests), 1)
         body = srv.requests[0]["body"]
         self.assertEqual(body["message"], "pleased: The login page works again. Nothing needed from you.")
         self.assertEqual(body["origin"], "Codex")
 
     def test_briefings_off_sends_nothing(self):
-        with FakeServer() as srv:
-            os.environ["PINGVOICE_BASE_URL"] = srv.url
-            result = self.in_process(stop_payload(REPLY))
-        self.assertEqual(result, (0, "", ""))
+        srv = self.serve()
+        result = self.in_process(stop_payload(REPLY))
+        self.assertEqual(result, (0, ""))
         self.assertEqual(srv.requests, [])
 
     def test_missing_message_or_bad_payload_sends_nothing(self):
         pv.save_agent("codex", briefings=True)
-        with FakeServer() as srv:
-            os.environ["PINGVOICE_BASE_URL"] = srv.url
-            for stdin in (stop_payload(None), json.dumps({"last_assistant_message": None}),
-                          stop_payload("No speaker line."), "not json", "[1, 2]", ""):
-                self.assertEqual(self.in_process(stdin), (0, "", ""))
+        srv = self.serve()
+        for stdin in (stop_payload(None), json.dumps({"last_assistant_message": None}),
+                      stop_payload("No speaker line."), "not json", "[1, 2]", ""):
+            self.assertEqual(self.in_process(stdin), (0, ""))
         self.assertEqual(srv.requests, [])
+
+    def test_nothing_to_speak_never_loads_settings_or_the_project_env(self):
+        pv.save_agent("codex", briefings=True)
+        with mock.patch.object(pv, "load_settings") as load:
+            for stdin in (stop_payload("No speaker line."), "not json", stop_payload(None)):
+                self.assertEqual(self.in_process(stdin), (0, ""))
+        load.assert_not_called()
 
     def test_no_key_prints_nothing(self):
         del os.environ["PINGVOICE_API_KEY"]
         pv.save_agent("codex", briefings=True)
-        self.assertEqual(self.in_process(stop_payload(REPLY)), (0, "", ""))
+        self.assertEqual(self.in_process(stop_payload(REPLY)), (0, ""))
 
     def test_exits_0_and_is_silent_when_server_is_down(self):
         pv.save_agent("codex", briefings=True)
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-        s.close()
-        env = dict(os.environ, PINGVOICE_BASE_URL="http://127.0.0.1:%d" % port)
-        proc = subprocess.run([sys.executable, SCRIPT, "--agent", "codex", "hook", "turn-end"],
-                              input=stop_payload(REPLY), capture_output=True, text=True, env=env, timeout=30)
+        proc = run_script("--agent", "codex", "hook", "turn-end", env={"PINGVOICE_BASE_URL": dead_url()},
+                          stdin=stop_payload(REPLY))
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
 
 
@@ -138,11 +128,8 @@ class CodexBriefingTest(IsolatedCase):
     def context(self, agent):
         os.environ["PINGVOICE_API_KEY"] = "k"
         pv.save_agent(agent, briefings=True)
-        out = io.StringIO()
-        with FakeServer() as srv, redirect_stdout(out), mock.patch("sys.stdin", io.StringIO("{}")):
-            os.environ["PINGVOICE_BASE_URL"] = srv.url
-            pv.main(["--agent", agent, "hook", "session-start", "--context"])
-        return out.getvalue()
+        self.serve()
+        return run_main(["--agent", agent, "hook", "session-start", "--context"], stdin="{}")[1]
 
     def test_codex_briefing_ends_with_the_speaker_line_and_never_runs_speak(self):
         with open(pv.briefing_path(), encoding="utf-8") as f:
@@ -163,13 +150,10 @@ class CodexBriefingTest(IsolatedCase):
 
 class ConfigSetWriteFailureTest(IsolatedCase):
     def test_read_only_settings_directory_prints_one_line_and_exits_1(self):
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(pv, "_write_json_atomic", side_effect=OSError(30, "Read-only file system")), \
-                redirect_stdout(out), redirect_stderr(err):
-            code = pv.main(["--agent", "codex", "config", "set", "briefings", "on"])
+        with mock.patch.object(pv, "_write_json_atomic", side_effect=OSError(30, "Read-only file system")):
+            code, out = run_main(["--agent", "codex", "config", "set", "briefings", "on"])
         self.assertEqual(code, 1)
-        self.assertEqual(err.getvalue(), "")
-        lines = out.getvalue().splitlines()
+        lines = out.splitlines()
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith("Error: could not save PingVoice settings"))
         self.assertIn("Read-only file system", lines[0])

@@ -1,8 +1,10 @@
 """The Hermes plugin registers two skills and three hooks, and never raises."""
 import importlib.util
+import json
 import os
 import pathlib
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -33,6 +35,28 @@ class FakeCtx:
 
 def completed(stdout="", returncode=0):
     return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+
+
+class ScriptContractTest(unittest.TestCase):
+    """The plugin reads `status` output: pin it to what the real script prints."""
+
+    def status_lines(self, config):
+        with tempfile.TemporaryDirectory() as tmp:
+            if config is not None:
+                with open(os.path.join(tmp, "config.json"), "w") as f:
+                    json.dump(config, f)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PINGVOICE_")}
+            env["PINGVOICE_CONFIG_DIR"] = tmp
+            with mock.patch.dict(os.environ, env, clear=True):
+                return load_plugin()._status_lines()
+
+    def test_plugin_reads_signed_in_and_briefings_from_the_real_status_output(self):
+        lines = self.status_lines({"agents": {"hermes": {"key": "abc123", "briefings": True}}})
+        self.assertIn("signed_in: yes", lines)
+        self.assertIn("briefings: on", lines)
+        lines = self.status_lines(None)
+        self.assertIn("signed_in: no", lines)
+        self.assertIn("briefings: off", lines)
 
 
 class HermesPluginTest(unittest.TestCase):

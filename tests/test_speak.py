@@ -1,19 +1,11 @@
-import io
 import os
 import socket
+import urllib.error
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from fake_server import FakeServer
-from helpers import IsolatedCase, pv
-
-
-def run(argv):
-    out = io.StringIO()
-    with redirect_stdout(out), redirect_stderr(out):
-        code = pv.main(argv)
-    return code, out.getvalue()
+from helpers import IsolatedCase, pv, run_main
 
 
 class SpeakTest(IsolatedCase):
@@ -23,9 +15,8 @@ class SpeakTest(IsolatedCase):
 
     def test_speak_posts_message_voice_and_origin_with_bearer(self):
         pv.save_shared(voice="Puck")
-        with FakeServer() as srv:
-            os.environ["PINGVOICE_BASE_URL"] = srv.url
-            code, out = run(["--agent", "codex", "speak", "hello", "world"])
+        srv = self.serve()
+        code, out = run_main(["--agent", "codex", "speak", "hello", "world"])
         self.assertEqual(code, 0)
         self.assertIn("m-1", out)
         req = srv.requests[0]
@@ -35,38 +26,35 @@ class SpeakTest(IsolatedCase):
 
     def test_speak_sends_quotes_newlines_and_emoji_intact(self):
         msg = 'He said "hi"\nline two \U0001F600 é \\ back'
-        with FakeServer() as srv:
-            os.environ["PINGVOICE_BASE_URL"] = srv.url
-            code, _ = run(["--agent", "codex", "speak", msg])
+        srv = self.serve()
+        code, _ = run_main(["--agent", "codex", "speak", msg])
         self.assertEqual(code, 0)
         self.assertEqual(srv.requests[0]["body"]["message"], msg)
 
     def test_speak_reports_401_422_429_as_one_line_and_exit_1(self):
         for status, body in ((401, {}), (422, {"errors": {"message": ["too long"]}}), (429, {}), (500, {})):
-            with FakeServer(status=status, body=body) as srv:
-                os.environ["PINGVOICE_BASE_URL"] = srv.url
-                code, out = run(["--agent", "codex", "speak", "x"])
+            self.serve(status=status, body=body)
+            code, out = run_main(["--agent", "codex", "speak", "x"])
             self.assertEqual(code, 1, status)
             self.assertEqual(len(out.strip().splitlines()), 1, status)
             self.assertNotIn("secret-key-123", out)
-        with FakeServer(status=422, body={"errors": {"message": ["too long"]}}) as srv:
-            os.environ["PINGVOICE_BASE_URL"] = srv.url
-            _, out = run(["--agent", "codex", "speak", "x"])
+        self.serve(status=422, body={"errors": {"message": ["too long"]}})
+        _, out = run_main(["--agent", "codex", "speak", "x"])
         self.assertIn("too long", out)
 
     def test_speak_without_key_explains_setup(self):
-        code, out = run(["--agent", "hermes", "speak", "x"])
+        code, out = run_main(["--agent", "hermes", "speak", "x"])
         self.assertEqual(code, 1)
         self.assertEqual(out.strip(), "Not signed in. Run the PingVoice setup skill.")
 
     def test_connection_error_is_one_line(self):
         os.environ["PINGVOICE_BASE_URL"] = "http://127.0.0.1:1"
-        code, out = run(["--agent", "codex", "speak", "x"])
+        code, out = run_main(["--agent", "codex", "speak", "x"])
         self.assertEqual(code, 1)
         self.assertEqual(len(out.strip().splitlines()), 1)
 
     def test_status_never_prints_the_key(self):
-        code, out = run(["--agent", "codex", "status"])
+        code, out = run_main(["--agent", "codex", "status"])
         self.assertEqual(code, 0)
         self.assertNotIn("secret-key-123", out)
         for line in ("agent: codex", "signed_in: yes", "key_source: config", "briefings: off", "name:", "voice:"):
@@ -76,9 +64,8 @@ class SpeakTest(IsolatedCase):
 
     def test_key_with_trailing_cr_from_env_is_stripped_and_works(self):
         os.environ["PINGVOICE_API_KEY"] = "SECRETKEY123\r"
-        with FakeServer() as srv:
-            os.environ["PINGVOICE_BASE_URL"] = srv.url
-            code, out = run(["--agent", "codex", "speak", "hi"])
+        srv = self.serve()
+        code, out = run_main(["--agent", "codex", "speak", "hi"])
         self.assertEqual(code, 0)
         self.assertEqual(srv.requests[0]["headers"]["authorization"], "Bearer SECRETKEY123")
 
@@ -92,9 +79,8 @@ class SpeakTest(IsolatedCase):
     def test_key_with_inner_control_or_non_ascii_character_is_not_sent_or_echoed(self):
         for bad in ("SECRET\x01KEY123", "SECRET\nKEY123", "SECRETKEY\u00e9123", "SECRET KEY123"):
             os.environ["PINGVOICE_API_KEY"] = bad
-            with FakeServer() as srv:
-                os.environ["PINGVOICE_BASE_URL"] = srv.url
-                code, out = run(["--agent", "codex", "speak", "hi"])
+            srv = self.serve()
+            code, out = run_main(["--agent", "codex", "speak", "hi"])
             self.assertEqual(code, 1, repr(bad))
             self.assertEqual(out.strip(), "The saved API key is not valid. Run the PingVoice setup skill to sign in again.")
             self.assertNotIn("SECRET", out)
@@ -102,8 +88,8 @@ class SpeakTest(IsolatedCase):
 
     def test_exception_text_from_the_request_path_is_never_printed(self):
         os.environ["PINGVOICE_API_KEY"] = "SECRETKEY123"
-        with mock.patch.object(pv._OPENER, "open", side_effect=ValueError("Bearer SECRETKEY123")):
-            code, out = run(["--agent", "codex", "speak", "hi"])
+        with mock.patch.object(pv._opener(), "open", side_effect=ValueError("Bearer SECRETKEY123")):
+            code, out = run_main(["--agent", "codex", "speak", "hi"])
         self.assertEqual(code, 1)
         self.assertNotIn("SECRETKEY123", out)
         self.assertNotIn("Traceback", out)
@@ -111,18 +97,17 @@ class SpeakTest(IsolatedCase):
     def test_garbled_response_is_a_one_line_error(self):
         os.environ["PINGVOICE_API_KEY"] = "SECRETKEY123"
         for item in ("truncated-200", "truncated-500", "drop"):
-            with FakeServer(routes={"/api/notify": [item]}) as srv:
-                os.environ["PINGVOICE_BASE_URL"] = srv.url
-                code, out = run(["--agent", "codex", "speak", "hi"])
+            self.serve(routes={"/api/notify": [item]})
+            code, out = run_main(["--agent", "codex", "speak", "hi"])
             self.assertEqual(code, 1, item)
             self.assertNotIn("Traceback", out)
             self.assertEqual(len(out.strip().splitlines()), 1, out)
 
     def test_socket_timeout_reads_as_a_timeout_on_every_python(self):
         os.environ["PINGVOICE_API_KEY"] = "SECRETKEY123"
-        for exc in (socket.timeout("timed out"), pv.urllib.error.URLError(socket.timeout("timed out"))):
-            with mock.patch.object(pv._OPENER, "open", side_effect=exc):
-                code, out = run(["--agent", "codex", "speak", "hi"])
+        for exc in (socket.timeout("timed out"), urllib.error.URLError(socket.timeout("timed out"))):
+            with mock.patch.object(pv._opener(), "open", side_effect=exc):
+                code, out = run_main(["--agent", "codex", "speak", "hi"])
             self.assertEqual((code, out.strip()), (1, "Error: Request timed out"))
 
     # ---- redirects and status
@@ -133,14 +118,14 @@ class SpeakTest(IsolatedCase):
             srv.routes["/api/notify"] = [(302, {}), (302, {})]
             srv.redirect_to = other.url + "/stolen"
             os.environ["PINGVOICE_BASE_URL"] = srv.url
-            code, out = run(["--agent", "codex", "speak", "hi"])
+            code, out = run_main(["--agent", "codex", "speak", "hi"])
             self.assertEqual(len(srv.requests), 1)
             self.assertEqual(other.requests, [])
         self.assertEqual((code, out.strip()), (1, "Error: HTTP 302"))
 
     def test_status_with_an_invalid_key_says_not_signed_in_and_never_shows_it(self):
         os.environ["PINGVOICE_API_KEY"] = "SECRET\x01KEY123"
-        code, out = run(["--agent", "codex", "status"])
+        code, out = run_main(["--agent", "codex", "status"])
         lines = out.splitlines()
         self.assertEqual(code, 0)
         self.assertIn("signed_in: no", lines)
@@ -148,7 +133,7 @@ class SpeakTest(IsolatedCase):
         self.assertNotIn("SECRET", out)
 
     def test_status_with_a_valid_key_has_no_key_line(self):
-        code, out = run(["--agent", "codex", "status"])
+        code, out = run_main(["--agent", "codex", "status"])
         self.assertIn("signed_in: yes", out.splitlines())
         self.assertNotIn("key: not valid", out)
 
