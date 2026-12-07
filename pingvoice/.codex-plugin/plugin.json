@@ -1,0 +1,28 @@
+{
+  "name": "pingvoice",
+  "version": "1.1.0",
+  "description": "Hear your coding agent: spoken greetings, alerts and briefings through PingVoice TTS",
+  "author": {
+    "name": "Chris Bautista"
+  },
+  "homepage": "https://pingvoice.io",
+  "repository": "https://github.com/pingvoice/claude-code",
+  "keywords": [
+    "voice",
+    "tts",
+    "notifications"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks-codex.json",
+  "interface": {
+    "displayName": "PingVoice",
+    "shortDescription": "Hear your agent: spoken alerts and briefings through PingVoice",
+    "developerName": "PingVoice",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://pingvoice.io"
+  }
+}

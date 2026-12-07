@@ -1,7 +1,7 @@
 ---
 name: speak
 description: Speak a message aloud via PingVoice TTS. Use after completing coding tasks to announce what you accomplished, when summarizing work you've done, or when the user asks to hear something spoken.
-allowed-tools: Bash(uv run:*)
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/run" --agent claude-code speak *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/run --agent claude-code speak *), Bash("${CLAUDE_PLUGIN_ROOT}/scripts/run.cmd" --agent claude-code speak *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/run.cmd --agent claude-code speak *)
 argument-hint: [message]
 ---
 
@@ -11,16 +11,22 @@ Speak a message to the user using PingVoice text-to-speech. Audio plays in their
 
 ## Command
 
-The skill base directory shown above is `<plugin>/skills/speak`. The TTS script is at `<plugin>/scripts/api_tts.py`.
+This SKILL.md sits in `<plugin>/skills/speak/`. The launcher is `<plugin>/scripts/run` (`run.cmd` on Windows without a POSIX shell).
 
-**Derive the script path** from the base directory by going up two levels and into scripts:
-- Base directory: (shown in "Base directory for this skill" above)
-- Script path: `<base_directory>/../../scripts/api_tts.py`
+**Find the launcher** relative to the directory containing this SKILL.md: go up two levels and into scripts, so the launcher is `<directory containing this SKILL.md>/../../scripts/run`. If a `scripts` folder sits next to this SKILL.md (the skill was installed on its own), the launcher is `<directory containing this SKILL.md>/scripts/run` instead. Resolve it to an absolute path.
 
-Run this to speak (replace the path with the resolved absolute path):
+**Claude Code only:** the plugin root is `${CLAUDE_PLUGIN_ROOT}`, so the launcher is exactly `${CLAUDE_PLUGIN_ROOT}/scripts/run` (already resolved to an absolute path in this text). Use that path as written, without `..`: it is what the permission rule matches.
+
+Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes, `generic` for any other agent.
+
+Run this to speak (replace the path with the resolved absolute path and `<agent-id>` with yours):
 ```bash
-uv run "<resolved_script_path>" "<emotion>: <message>"
+"<resolved_launcher_path>" --agent <agent-id> speak "<emotion>: <message>"
 ```
+
+If it prints `Not signed in`, tell the user to run the PingVoice setup skill.
+
+In Codex, the default sandbox blocks the network and the PingVoice settings directory, so run PingVoice commands with escalated permissions (network access and write access to the PingVoice settings directory).
 
 Start the message with an emotion prefix, e.g. `excited: All forty tests pass!`. PingVoice sends the emotion to the voice as its speaking style, so it is performed, not read aloud, whatever the message length. Use one lowercase emotion word followed by a colon and a space. PingVoice recognises common emotions (all of those listed below, plus words like happy, grateful, relieved, reassuring, encouraging, concerned, frustrated); any other prefix, such as `Note:`, is spoken as part of the message.
 
@@ -47,6 +53,13 @@ After running the command, continue with your response. **Never replace your ans
 ```
 ---
 🔊 "<the full message that was sent>"
+```
+
+**In Codex, do not use the 🔊 line for this.** A PingVoice hook speaks the last 🔊 line of a final message when briefings are on, so a 🔊 confirmation here would be spoken twice. In Codex end with this line instead:
+
+```
+---
+Spoken: "<the full message that was sent>"
 ```
 
 If the user invoked `/pingvoice:speak` directly and there is nothing else to say, the 🔊 line alone is fine.

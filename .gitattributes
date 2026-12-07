@@ -1,0 +1,4 @@
+*.cmd -text
+pingvoice/scripts/run text eol=lf
+*.py text eol=lf
+*.md text eol=lf
