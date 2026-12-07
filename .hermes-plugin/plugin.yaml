@@ -1,5 +1,5 @@
 name: pingvoice
-version: 0.1.0
+version: 1.1.0
 description: Hear your agent. PingVoice speaks a greeting, an alert when Hermes needs you, and optional briefings.
 author: PingVoice
 provides_hooks:

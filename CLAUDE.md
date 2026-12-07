@@ -4,15 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-PingVoice is a Claude Code plugin marketplace that provides text-to-speech audio feedback via the PingVoice API. Audio plays through the browser (PingVoice Dashboard) - no local TTS engine required.
+PingVoice gives coding agents a voice through the PingVoice API: one repo serves as a plugin for Claude Code, Codex and Hermes, and as a speak skill for any other agent that reads Agent Skills. Audio plays in the PingVoice dashboard, desktop app or phone app - no local TTS engine required.
 
-**Key Design Principle:** Fire-and-forget - all hooks send TTS requests and exit immediately, never blocking Claude Code.
+`INSTALL.md` is the front door: an agent-readable runbook that users point their agent at ("Install PingVoice by following https://pingvoice.io/install.md"; pingvoice.io serves this file from `master`). Keep it short, imperative and safe: no `sudo`, no shell profile edits, no API key handling, nothing piped into a shell.
+
+**Key Design Principle:** Fire-and-forget - every hook sends its request and exits, never blocking the agent.
 
 ## Commands
 
 ```bash
 # Run the tests (standard library only, fake local server)
 python3 -m unittest discover -s tests -v
+
+# The same on the oldest supported Python
+uv run --python 3.8 -m unittest discover -s tests
 
 # Test TTS manually
 pingvoice/scripts/run --agent claude-code speak "cheerful: Test message"
@@ -26,34 +31,42 @@ No build or lint commands.
 ## Architecture
 
 ```
-Claude Code Event → Hook (hooks.json) → scripts/run → pingvoice.py hook → PingVoice API → Browser audio
+Agent event → hook (per-agent wiring) → scripts/run → pingvoice.py hook → PingVoice API → dashboard / apps
 ```
 
-**Two-level structure:**
-- Repo root (`.claude-plugin/marketplace.json`) - Marketplace manifest listing available plugins
-- Repo root (`.agents/plugins/marketplace.json`) - The same marketplace for Codex
-- `pingvoice/` directory - The actual plugin with hooks, skills, and scripts
+**Layout:**
+- `.claude-plugin/marketplace.json` - Claude Code marketplace listing the plugin
+- `.agents/plugins/marketplace.json` - The same marketplace for Codex
+- `.hermes-plugin/` - Hermes plugin (`plugin.yaml`, `__init__.py`); Hermes installs the whole repo to `~/.hermes/plugins/claude-code/` and the plugin calls `pingvoice/scripts/run --agent hermes`
+- `pingvoice/` - The plugin itself: manifests, hooks, skills, scripts
+- `INSTALL.md` - The agent-readable install runbook (see above)
 
 **Key files:**
-- `pingvoice/hooks/hooks.json` - Registers Claude Code hooks for SessionStart, Notification
+- `pingvoice/hooks/hooks.json` - Claude Code hooks: SessionStart, Notification
 - `pingvoice/.codex-plugin/plugin.json` - Codex manifest; its `hooks` field points at `pingvoice/hooks/hooks-codex.json` (SessionStart, PermissionRequest, Stop, using `${PLUGIN_ROOT}` and `--agent codex`), so neither agent loads the other's hooks
-- `pingvoice/scripts/pingvoice.py` - Dependency-free client (stdlib only, Python 3.8+): settings, speak, status, login, hook. Launched through `pingvoice/scripts/run` (`run.cmd` on Windows)
-- `pingvoice/briefing.md` - Spoken-briefing guidance printed by `hook session-start --context`
+- `pingvoice/scripts/pingvoice.py` - Dependency-free client (stdlib only, Python 3.8+): settings, speak, status, login, config set, logout, hook. Launched through `pingvoice/scripts/run` (`run.cmd` on Windows)
+- `pingvoice/briefing.md` - Spoken-briefing guidance printed by `hook session-start --context` (Codex, Hermes); Claude Code uses `pingvoice/output-styles/tts-summary.md` instead
 - `pingvoice/briefing-codex.md` - Codex's "Order of work" section, which replaces the one in `briefing.md` for Codex: the model ends its reply with the 🔊 line and the Stop hook (`hook turn-end`) speaks it, because Codex's sandbox blocks the speak skill's network call
-- `pingvoice/skills/setup/SKILL.md` - Sign-in and briefings setup
+- `pingvoice/skills/setup/SKILL.md` - Sign-in by link (`login --no-wait`, then `login --resume`) and the briefings question
 - `pingvoice/skills/speak/SKILL.md` - Skill definition for `/pingvoice:speak` command
+
+The skills find the launcher at `../../scripts/run` from their folder, or at `scripts/run` inside it when a skill was copied on its own (the "other agents" path in `INSTALL.md`).
 
 ## Hook Pattern
 
-Every hook is `pingvoice.py hook <event>`: it reads and discards stdin (except `turn-end`, which takes the 🔊 line from the payload's `last_assistant_message`), gives up on the network after 5 seconds, prints nothing on failure and always exits 0, so it never blocks Claude Code. With no key it prints a one-line sign-in hint at most once a day.
+Every hook is `pingvoice.py hook <event>`: it reads and discards stdin (except `turn-end`, which takes the 🔊 line from the payload's `last_assistant_message`), gives up on the network after 5 seconds (3 for `turn-end`), prints nothing on failure and always exits 0, so it never blocks the agent. With no key it prints a one-line sign-in hint at most once a day. The Hermes hooks in `.hermes-plugin/__init__.py` follow the same rule: a 6-second timeout and every exception swallowed.
 
 ## Environment Variables
 
 `PINGVOICE_API_KEY` - API authentication token (or sign in with the setup skill, which stores a per-agent key in the PingVoice config directory)
 
-Optional: `PINGVOICE_USER_NAME`, `PINGVOICE_API_VOICE_ID`, `PINGVOICE_ORIGIN`
+Optional: `PINGVOICE_USER_NAME`, `PINGVOICE_API_VOICE_ID`, `PINGVOICE_ORIGIN` (project `.env` only), `PINGVOICE_CONFIG_DIR`, `PINGVOICE_BASE_URL` and `PINGVOICE_API_URL` (real environment only, never a project `.env`)
 
-Per-project `.env` files override shell defaults (loaded via `CLAUDE_PROJECT_DIR`).
+Per-project `.env` files override shell defaults (loaded via `CLAUDE_PROJECT_DIR`, else the current directory).
+
+## Releases
+
+One version everywhere: `pingvoice/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `pingvoice/.codex-plugin/plugin.json`, `.hermes-plugin/plugin.yaml`, and the `vX.Y.Z` tag that `INSTALL.md` pins. `tests/test_install_md.py` fails when they differ. Tag the release (`git tag vX.Y.Z`) when it is merged, because `INSTALL.md` installs from that tag.
 
 ## Adding New Hooks
 
@@ -62,4 +75,5 @@ Per-project `.env` files override shell defaults (loaded via `CLAUDE_PROJECT_DIR
    ```json
    "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run\" --agent claude-code hook your-event"
    ```
+   and, for Codex, in `pingvoice/hooks/hooks-codex.json` with `${PLUGIN_ROOT}` and `--agent codex`
 3. Available events: SessionStart, Notification, SubagentStop, Stop, PreToolUse, PostToolUse, UserPromptSubmit

@@ -10,9 +10,9 @@ Connect PingVoice to this agent so it can speak aloud in the user's browser (the
 
 ## Launcher
 
-This SKILL.md sits in `<plugin>/skills/setup/`. The launcher is `<directory containing this SKILL.md>/../../scripts/run` (`run.cmd` on Windows without a POSIX shell). Resolve it to an absolute path.
+This SKILL.md sits in `<plugin>/skills/setup/`. The launcher is `<directory containing this SKILL.md>/../../scripts/run` (`run.cmd` on Windows without a POSIX shell). If a `scripts` folder sits next to this SKILL.md (the skill was installed on its own), the launcher is `<directory containing this SKILL.md>/scripts/run` instead. Resolve it to an absolute path.
 
-Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes. Every command below is `"<launcher>" --agent <agent-id> <subcommand>`. Never print, log or ask for an API key.
+Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes, `generic` for any other agent. Every command below is `"<launcher>" --agent <agent-id> <subcommand>`. Never print, log or ask for an API key.
 
 In Codex, the default sandbox blocks the network and the PingVoice settings directory, so run `login`, `config set` and `speak` with escalated permissions (network access and write access to the settings directory).
 
@@ -28,5 +28,6 @@ In Codex, the default sandbox blocks the network and the PingVoice settings dire
    Exit codes: 0 connected, 1 error, 2 denied, 3 expired (start again with `login --no-wait`).
 3. Spoken briefings, a short spoken summary at the end of each turn.
    - In Claude Code the `briefings` setting does nothing. Ask whether they want briefings and, if so, tell them to choose "pingvoice:TTS Summary" with `/output-style` instead. Do not run `config set briefings`.
-   - In other agents, ask, then apply the answer with `config set briefings on` or `config set briefings off`.
+   - In Codex and Hermes, ask, then apply the answer with `config set briefings on` or `config set briefings off`.
+   - With `--agent generic`, skip this step: briefings need hooks that this agent does not have.
 4. Send a test message: `speak "cheerful: PingVoice is connected and ready."`. Report honestly whether the API accepted it: `Queued: ...` means it was accepted; anything else is an error to show the user. Tell them to keep the PingVoice Dashboard open in a browser tab to hear it.

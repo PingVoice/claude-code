@@ -13,9 +13,9 @@ Speak a message to the user using PingVoice text-to-speech. Audio plays in their
 
 This SKILL.md sits in `<plugin>/skills/speak/`. The launcher is `<plugin>/scripts/run` (`run.cmd` on Windows without a POSIX shell).
 
-**Find the launcher** relative to the directory containing this SKILL.md: go up two levels and into scripts, so the launcher is `<directory containing this SKILL.md>/../../scripts/run`. Resolve it to an absolute path.
+**Find the launcher** relative to the directory containing this SKILL.md: go up two levels and into scripts, so the launcher is `<directory containing this SKILL.md>/../../scripts/run`. If a `scripts` folder sits next to this SKILL.md (the skill was installed on its own), the launcher is `<directory containing this SKILL.md>/scripts/run` instead. Resolve it to an absolute path.
 
-Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes.
+Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes, `generic` for any other agent.
 
 Run this to speak (replace the path with the resolved absolute path and `<agent-id>` with yours):
 ```bash
