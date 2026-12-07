@@ -159,6 +159,10 @@ Pasting the install line again also updates PingVoice.
 
 Then revoke the agent in the **API Keys** panel of the dashboard, and delete `~/.config/pingvoice` if no other agent uses PingVoice. If you used a script installer, remove the `PINGVOICE_*` lines from your shell profile yourself.
 
+## Releases (maintainers)
+
+Bump the version in every manifest and in `INSTALL.md` together (`tests/test_install_md.py` checks this). Push the `vX.Y.Z` tag in the same step as merging to `master`: pingvoice.io serves `INSTALL.md` from `master`, and its fallback for other agents clones that tag, so the fallback fails until the tag exists. The native installs follow `master`.
+
 ## Acknowledgments
 
 The TTS summary output style was inspired by [claude-code-hooks-mastery](https://github.com/disler/claude-code-hooks-mastery) by [@disler](https://github.com/disler).

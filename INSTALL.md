@@ -1,6 +1,6 @@
 # Install PingVoice
 
-PingVoice gives a coding agent a voice: a greeting when a session starts, an alert when the agent needs the user, optional spoken briefings at the end of a turn, and a `speak` skill. Audio plays in the PingVoice dashboard, desktop app or phone app. This file installs release `v1.1.0`.
+PingVoice gives a coding agent a voice: a greeting when a session starts, an alert when the agent needs the user, optional spoken briefings at the end of a turn, and a `speak` skill. Audio plays in the PingVoice dashboard, desktop app or phone app.
 
 You are the agent. Carry out these steps in order. Do not summarise them for the user instead.
 
@@ -22,7 +22,7 @@ Decide which agent you are: Claude Code, Codex, Hermes, or another agent. Then c
 - Hermes: `hermes plugins list` lists `pingvoice`.
 - Another agent: the file `~/.agents/skills/speak/scripts/run` exists.
 
-If it is installed, run your agent's **Update** commands in step 3 instead of the install commands. After an update in Claude Code, Codex or Hermes, the list command must show version 1.1.0 or later; if it does not, stop and tell the user.
+If it is installed, run your agent's **Update** commands in step 3 instead of the install commands. After installing or updating in Claude Code, Codex or Hermes, the list command must show version 1.1.0 or later; if it does not, stop and tell the user.
 
 In Codex, run every command in this file with escalated permissions (network access and writes outside the workspace), and ask the user to approve each one. Codex's sandbox blocks them otherwise.
 
@@ -31,17 +31,17 @@ In Codex, run every command in this file with escalated permissions (network acc
 **Claude Code** (agent id `claude-code`):
 
 ```sh
-claude plugin marketplace add pingvoice/claude-code@v1.1.0
+claude plugin marketplace add pingvoice/claude-code
 claude plugin install pingvoice@pingvoice
 ```
 
-- Update: `claude plugin marketplace update pingvoice`, then `claude plugin update pingvoice@pingvoice`. Use these too if `marketplace add` says the `pingvoice` marketplace already exists or its source does not match.
+- Update: `claude plugin marketplace update pingvoice`, then `claude plugin update pingvoice@pingvoice`.
 - Launcher: `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/pingvoice/pingvoice/<version>/scripts/run`, where `<version>` is the version `claude plugin list` shows.
 
 **Codex** (agent id `codex`):
 
 ```sh
-codex plugin marketplace add pingvoice/claude-code@v1.1.0
+codex plugin marketplace add pingvoice/claude-code
 codex plugin add pingvoice@pingvoice
 ```
 
@@ -55,11 +55,11 @@ hermes plugins install pingvoice/claude-code --enable
 hermes plugins enable pingvoice
 ```
 
-- Run both: the first command alone leaves the plugin disabled. If Hermes asks whether to allow a tool override, the answer is no. This install follows the main branch, because Hermes can pin only to a full commit hash.
+- Run both: the first command alone leaves the plugin disabled. If Hermes asks whether to allow a tool override, the answer is no.
 - Update: `hermes plugins update claude-code`.
 - Launcher: `${HERMES_HOME:-$HOME/.hermes}/plugins/claude-code/pingvoice/scripts/run`.
 
-**Another agent** (agent id `generic`; speak skill only; needs `git` and a POSIX shell). If `~/.agents/skills/speak` or `~/.agents/skills/setup` exists and its `SKILL.md` does not mention PingVoice, stop and tell the user that another skill already uses that name. Install and update are the same command:
+**Another agent** (agent id `generic`; speak skill only; needs `git` and a POSIX shell). If `~/.agents/skills/speak` or `~/.agents/skills/setup` exists and its `SKILL.md` does not mention PingVoice, stop and tell the user that another skill already uses that name. Install and update are the same command; it copies release v1.1.0:
 
 ```sh
 tmp="$(mktemp -d)"

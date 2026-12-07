@@ -1,4 +1,4 @@
-"""INSTALL.md is safe to fetch, pinned to the manifests' version, and names only real commands."""
+"""INSTALL.md is safe to fetch, matches the manifests' version, and names only real commands."""
 import contextlib
 import io
 import json
@@ -89,6 +89,17 @@ class InstallMdTest(unittest.TestCase):
         self.assertEqual(set(tags), {"v" + version})
         bare = re.findall(r"(?<![\w.])\d+\.\d+\.\d+\b", self.text)
         self.assertEqual(set(bare) - {version}, set(), "every version in INSTALL.md is the release")
+
+    def test_only_the_fallback_download_is_pinned(self):
+        # A pinned marketplace stays on its tag through the agent's own update command.
+        native = [s for s in code_snippets(self.text)
+                  if re.match(r"(claude|codex) plugin marketplace add |hermes plugins install ", s)]
+        self.assertEqual(len(native), 3, native)
+        for snippet in native:
+            self.assertNotRegex(snippet, r"@|#|--ref", snippet)
+        pinned = [s for s in code_snippets(self.text) if re.search(r"\bv\d+\.\d+\.\d+\b", s)]
+        self.assertEqual(len(pinned), 1, pinned)
+        self.assertRegex(pinned[0], r"^git clone .*--branch v\d+\.\d+\.\d+ ")
 
     def test_every_command_referenced_exists(self):
         parser = pv.build_parser()

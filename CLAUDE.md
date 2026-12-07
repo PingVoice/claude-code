@@ -66,7 +66,7 @@ Per-project `.env` files override shell defaults (loaded via `CLAUDE_PROJECT_DIR
 
 ## Releases
 
-One version everywhere: `pingvoice/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `pingvoice/.codex-plugin/plugin.json`, `.hermes-plugin/plugin.yaml`, and the `vX.Y.Z` tag that `INSTALL.md` pins. `tests/test_install_md.py` fails when they differ. Tag the release (`git tag vX.Y.Z`) when it is merged, because `INSTALL.md` installs from that tag.
+One version everywhere: `pingvoice/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `pingvoice/.codex-plugin/plugin.json`, `.hermes-plugin/plugin.yaml`, the minimum version `INSTALL.md` checks, and the `vX.Y.Z` tag its fallback for other agents clones. `tests/test_install_md.py` fails when they differ. The native installs (Claude Code, Codex, Hermes) are deliberately unpinned so the agents' own update commands keep working; only the fallback clone is pinned. Push the release tag in the same step as the merge to `master`: pingvoice.io serves `INSTALL.md` from `master`, and the fallback clone fails until the tag exists.
 
 ## Adding New Hooks
 
