@@ -166,6 +166,15 @@ def save_shared(**fields: Any) -> None:
     _write_config(data)
 
 
+def clean_name(name: str) -> str:
+    """The name ends up in the agent's context: no control characters, 60 characters at most."""
+    return "".join(c for c in name if not _is_control(c)).strip()[:60]
+
+
+def _is_control(c: str) -> bool:
+    return ord(c) < 32 or 0x7F <= ord(c) <= 0x9F
+
+
 def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
     project = read_project_env(project_dir)
     data, corrupt = read_config()
@@ -182,6 +191,7 @@ def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
 
     key, key_source = pick("PINGVOICE_API_KEY", entry.get("key"))
     name, _ = pick("PINGVOICE_USER_NAME", data.get("name"))
+    name = clean_name(name)
     voice, _ = pick("PINGVOICE_API_VOICE_ID", data.get("voice"))
     base_url = (os.environ.get("PINGVOICE_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
     return Settings(
@@ -208,6 +218,16 @@ def key_is_valid(key: Optional[str]) -> bool:
     return bool(key) and all(33 <= ord(c) <= 126 for c in key)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: it would forward the Authorization header."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str],
                timeout: float) -> Tuple[Optional[int], bytes, str]:
     """POST JSON. Returns (status, body, failure): failure is '', 'timeout' or 'network'.
@@ -221,7 +241,7 @@ def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str],
         request = urllib.request.Request(
             url, data=json.dumps(payload).encode("utf-8"), method="POST", headers=all_headers)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with _OPENER.open(request, timeout=timeout) as response:
                 return response.status, response.read(), ""
         except urllib.error.HTTPError as e:
             try:
@@ -298,7 +318,7 @@ def _is_number(value: Any) -> bool:
 
 
 def _has_control(text: str) -> bool:
-    return any(ord(c) < 32 or 0x7F <= ord(c) <= 0x9F for c in text)
+    return any(_is_control(c) for c in text)
 
 
 def _same_origin(url: str, base: str) -> bool:
@@ -447,6 +467,7 @@ def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
 HINT_TEXT = "PingVoice is installed but not signed in. Run the PingVoice setup skill to connect it."
 HINT_INTERVAL = 24 * 60 * 60
 HOOK_TIMEOUT = 5
+TURN_END_TIMEOUT = 3  # the Codex Stop hook is synchronous: it delays the end of every turn
 
 # {name} is filled in only when a user name is set.
 HOOK_MESSAGES = {
@@ -536,7 +557,7 @@ def _speak_turn_end(payload: str, settings: Settings) -> None:
     message = data.get("last_assistant_message") if isinstance(data, dict) else None
     briefing = extract_briefing(message) if isinstance(message, str) else None
     if briefing:
-        send(settings, briefing, timeout=HOOK_TIMEOUT)
+        send(settings, briefing, timeout=TURN_END_TIMEOUT)
 
 
 def _print_hint_once_a_day(agent: str) -> None:
@@ -592,7 +613,10 @@ def cmd_speak(args: argparse.Namespace, settings: Settings) -> int:
 
 def cmd_status(args: argparse.Namespace, settings: Settings) -> int:
     print("agent: %s" % settings.agent)
-    print("signed_in: %s" % ("yes" if settings.key else "no"))
+    usable = key_is_valid(settings.key)
+    print("signed_in: %s" % ("yes" if usable else "no"))
+    if settings.key and not usable:
+        print("key: not valid, run the PingVoice setup skill")
     print("key_source: %s" % (settings.key_source or "none"))
     print("briefings: %s" % ("on" if settings.briefings else "off"))
     print("name: %s" % settings.name)

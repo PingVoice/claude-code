@@ -1,7 +1,7 @@
 ---
 name: setup
 description: Connect PingVoice to this agent. Use when the user wants to set up, sign in to, or fix PingVoice, when a hook says PingVoice is not signed in, or when the user wants to turn spoken briefings on or off.
-allowed-tools: Bash(*/scripts/run" --agent *), Bash(*/scripts/run --agent *), Bash(*/scripts/run.cmd" --agent *), Bash(*/scripts/run.cmd --agent *)
+allowed-tools: Bash(*/scripts/run" --agent * status), Bash(*/scripts/run" --agent * login), Bash(*/scripts/run" --agent * login *), Bash(*/scripts/run" --agent * config set *), Bash(*/scripts/run" --agent * speak *), Bash(*/scripts/run --agent * status), Bash(*/scripts/run --agent * login), Bash(*/scripts/run --agent * login *), Bash(*/scripts/run --agent * config set *), Bash(*/scripts/run --agent * speak *), Bash(*/scripts/run.cmd" --agent * status), Bash(*/scripts/run.cmd" --agent * login), Bash(*/scripts/run.cmd" --agent * login *), Bash(*/scripts/run.cmd" --agent * config set *), Bash(*/scripts/run.cmd" --agent * speak *), Bash(*/scripts/run.cmd --agent * status), Bash(*/scripts/run.cmd --agent * login), Bash(*/scripts/run.cmd --agent * login *), Bash(*/scripts/run.cmd --agent * config set *), Bash(*/scripts/run.cmd --agent * speak *)
 ---
 
 # PingVoice setup

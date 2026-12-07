@@ -38,6 +38,12 @@ class FakeServer:
                         self.close_connection = True
                         return
                     status, body = item
+                if 300 <= status < 400 and getattr(outer, "redirect_to", None):
+                    self.send_response(status)
+                    self.send_header("Location", outer.redirect_to)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 payload = json.dumps(body).replace("{base}", outer.url).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")

@@ -60,6 +60,12 @@ class TurnEndHookTest(IsolatedCase):
         super().setUp()
         os.environ["PINGVOICE_API_KEY"] = "k"
 
+    def test_turn_end_gives_the_network_call_a_3_second_timeout(self):
+        pv.save_agent("codex", briefings=True)
+        with mock.patch.object(pv, "send", return_value=(True, "")) as send:
+            self.in_process(stop_payload(REPLY))
+        self.assertEqual(send.call_args[1]["timeout"], 3)
+
     def test_sends_only_the_briefing_when_briefings_on(self):
         pv.save_agent("codex", briefings=True)
         with FakeServer() as srv:
