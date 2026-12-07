@@ -36,15 +36,16 @@ Claude Code Event → Hook (hooks.json) → scripts/run → pingvoice.py hook �
 
 **Key files:**
 - `pingvoice/hooks/hooks.json` - Registers Claude Code hooks for SessionStart, Notification
-- `pingvoice/.codex-plugin/plugin.json` - Codex manifest; its `hooks` field points at `pingvoice/hooks/hooks-codex.json` (SessionStart, PermissionRequest, using `${PLUGIN_ROOT}` and `--agent codex`), so neither agent loads the other's hooks
+- `pingvoice/.codex-plugin/plugin.json` - Codex manifest; its `hooks` field points at `pingvoice/hooks/hooks-codex.json` (SessionStart, PermissionRequest, Stop, using `${PLUGIN_ROOT}` and `--agent codex`), so neither agent loads the other's hooks
 - `pingvoice/scripts/pingvoice.py` - Dependency-free client (stdlib only, Python 3.8+): settings, speak, status, login, hook. Launched through `pingvoice/scripts/run` (`run.cmd` on Windows)
 - `pingvoice/briefing.md` - Spoken-briefing guidance printed by `hook session-start --context`
+- `pingvoice/briefing-codex.md` - Codex's "Order of work" section, which replaces the one in `briefing.md` for Codex: the model ends its reply with the 🔊 line and the Stop hook (`hook turn-end`) speaks it, because Codex's sandbox blocks the speak skill's network call
 - `pingvoice/skills/setup/SKILL.md` - Sign-in and briefings setup
 - `pingvoice/skills/speak/SKILL.md` - Skill definition for `/pingvoice:speak` command
 
 ## Hook Pattern
 
-Every hook is `pingvoice.py hook <event>`: it reads and discards stdin, gives up on the network after 5 seconds, prints nothing on failure and always exits 0, so it never blocks Claude Code. With no key it prints a one-line sign-in hint at most once a day.
+Every hook is `pingvoice.py hook <event>`: it reads and discards stdin (except `turn-end`, which takes the 🔊 line from the payload's `last_assistant_message`), gives up on the network after 5 seconds, prints nothing on failure and always exits 0, so it never blocks Claude Code. With no key it prints a one-line sign-in hint at most once a day.
 
 ## Environment Variables
 

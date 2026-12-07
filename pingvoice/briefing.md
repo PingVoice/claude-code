@@ -1,6 +1,6 @@
 # Spoken briefing
 
-Users often run several agent sessions at once and hear the audio without looking at the screen. At the end of each turn, after the work is finished, use your PingVoice speak skill to give a short spoken briefing. The briefing must tell them which session is speaking, what just happened, and what to do next.
+Users often run several agent sessions at once and hear the audio without looking at the screen. At the end of each turn, after the work is finished, give a short spoken briefing as described under "Order of work" below. The briefing must tell them which session is speaking, what just happened, and what to do next.
 
 ## What the briefing covers
 

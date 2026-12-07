@@ -14,6 +14,8 @@ This SKILL.md sits in `<plugin>/skills/setup/`. The launcher is `<directory cont
 
 Pass `--agent <agent-id>`, the id of the agent you are running in: `claude-code` for Claude Code, `codex` for Codex, `hermes` for Hermes. Every command below is `"<launcher>" --agent <agent-id> <subcommand>`. Never print, log or ask for an API key.
 
+In Codex, the default sandbox blocks the network and the PingVoice settings directory, so run `login`, `config set` and `speak` with escalated permissions (network access and write access to the settings directory).
+
 ## Steps
 
 1. Run `status`.

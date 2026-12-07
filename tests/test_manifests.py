@@ -45,7 +45,7 @@ class CodexManifestTest(unittest.TestCase):
 
     def test_codex_hooks_call_launcher_as_codex(self):
         hooks = commands(load(PLUGIN, "hooks", "hooks-codex.json"))
-        self.assertEqual(set(hooks), {"SessionStart", "PermissionRequest"})
+        self.assertEqual(set(hooks), {"SessionStart", "PermissionRequest", "Stop"})
         start, = hooks["SessionStart"]
         self.assertEqual(
             start["command"],
@@ -55,6 +55,11 @@ class CodexManifestTest(unittest.TestCase):
         ask, = hooks["PermissionRequest"]
         self.assertEqual(ask["command"], 'sh "${PLUGIN_ROOT}/scripts/run" --agent codex hook needs-input')
         self.assertTrue(ask["async"])
+        stop, = hooks["Stop"]
+        self.assertEqual(stop["command"], 'sh "${PLUGIN_ROOT}/scripts/run" --agent codex hook turn-end')
+        # Sync: Codex kills async hooks still running when `codex exec` exits.
+        self.assertFalse(stop.get("async", False))
+        self.assertLessEqual(stop["timeout"], 10)
 
     def test_claude_code_hooks_do_not_mention_codex(self):
         text = json.dumps(load(PLUGIN, "hooks", "hooks.json"))

@@ -15,6 +15,7 @@ import json
 import math
 import os
 import random
+import re
 import socket
 import sys
 import tempfile
@@ -492,6 +493,52 @@ def briefing_path() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "briefing.md")
 
 
+# Agents whose briefing is spoken by a hook from the final message's 🔊 line,
+# not by the agent running the speak skill. Their "Order of work" section
+# comes from briefing-<agent>.md; everything above it is shared.
+DELIVERY_HEADING = "\n## Order of work"
+HOOK_SPOKEN_BRIEFINGS = ("codex",)
+
+
+def briefing_text(agent: str) -> str:
+    with open(briefing_path(), encoding="utf-8") as f:
+        text = f.read().rstrip("\n")
+    if agent in HOOK_SPOKEN_BRIEFINGS:
+        shared = text.split(DELIVERY_HEADING)[0]
+        delivery = os.path.join(os.path.dirname(briefing_path()), "briefing-%s.md" % agent)
+        with open(delivery, encoding="utf-8") as f:
+            text = shared + "\n" + f.read().rstrip("\n")
+    return text
+
+
+BRIEFING_MAX = 600
+# A whole line: optional markdown (>, *, _), the speaker emoji, then quoted text.
+_SPEAKER_LINE = re.compile(r'^[\s>*_]*\U0001F50A\uFE0F?[\s*_]*["\u201C\u201D](.+)["\u201C\u201D][\s*_]*$')
+
+
+def extract_briefing(message: str) -> Optional[str]:
+    """The text of the last 🔊 "..." line, capped at BRIEFING_MAX, or None."""
+    for line in reversed(message.splitlines()):
+        match = _SPEAKER_LINE.match(line)
+        if match:
+            return match.group(1).strip()[:BRIEFING_MAX].rstrip() or None
+    return None
+
+
+def _speak_turn_end(payload: str, settings: Settings) -> None:
+    """Stop hook: speak the briefing line of the final message. Never prints."""
+    if not (settings.key and settings.briefings):
+        return
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return
+    message = data.get("last_assistant_message") if isinstance(data, dict) else None
+    briefing = extract_briefing(message) if isinstance(message, str) else None
+    if briefing:
+        send(settings, briefing, timeout=HOOK_TIMEOUT)
+
+
 def _print_hint_once_a_day(agent: str) -> None:
     stamp = os.path.join(config_dir(), "hint-%s.stamp" % agent)
     try:
@@ -509,15 +556,16 @@ def _print_hint_once_a_day(agent: str) -> None:
 
 
 def _run_hook(args: argparse.Namespace, settings: Settings) -> None:
-    if not sys.stdin.isatty():
-        sys.stdin.read()
+    payload = "" if sys.stdin.isatty() else sys.stdin.read()
+    if args.event == "turn-end":
+        _speak_turn_end(payload, settings)
+        return
     if not settings.key:
         _print_hint_once_a_day(settings.agent)
         return
     send(settings, pick_message(args.event, settings.name), timeout=HOOK_TIMEOUT)
     if args.context and args.event == "session-start" and settings.briefings:
-        with open(briefing_path(), encoding="utf-8") as f:
-            print(f.read().rstrip("\n"))
+        print(briefing_text(settings.agent))
         if settings.name:
             print("The user's name is %s." % settings.name)
 
@@ -560,9 +608,14 @@ def cmd_config_set(args: argparse.Namespace, settings: Settings) -> int:
         if value not in ("on", "off", "true", "false", "yes", "no", "1", "0"):
             print("Error: briefings must be on or off")
             return 1
-        save_agent(args.agent, briefings=value in ("on", "true", "yes", "1"))
-    else:
-        save_shared(**{args.field: args.value})
+    try:
+        if args.field == "briefings":
+            save_agent(args.agent, briefings=value in ("on", "true", "yes", "1"))
+        else:
+            save_shared(**{args.field: args.value})
+    except OSError as e:
+        print("Error: could not save PingVoice settings to %s (%s)." % (config_dir(), e.strerror or e))
+        return 1
     return 0
 
 
@@ -602,7 +655,7 @@ def build_parser() -> argparse.ArgumentParser:
     login.set_defaults(func=cmd_login)
 
     hook = sub.add_parser("hook", help="run an agent hook (always exits 0)")
-    hook.add_argument("event", choices=sorted(HOOK_MESSAGES))
+    hook.add_argument("event", choices=sorted(list(HOOK_MESSAGES) + ["turn-end"]))
     hook.add_argument("--context", action="store_true", help="also print the briefing when briefings are on")
     hook.set_defaults(func=cmd_hook)
 

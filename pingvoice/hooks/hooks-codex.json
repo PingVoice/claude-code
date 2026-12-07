@@ -22,6 +22,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${PLUGIN_ROOT}/scripts/run\" --agent codex hook turn-end",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
