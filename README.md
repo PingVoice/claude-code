@@ -25,6 +25,8 @@ What has been tested:
 
 - Claude Code and the Codex CLI were verified live on Linux.
 - Hermes was verified to install and load from a local clone on Hermes 0.19.0, but not yet from GitHub and not in a real session. The GitHub install folder name and the update and remove commands come from Hermes's docs and source. On Hermes 0.19.0 only approval prompts speak; clarify and sudo prompts need a newer Hermes. On a messaging gateway (Telegram, Discord) Hermes plays no greeting and gives no spoken briefings.
+- The Claude Code plugin was installed from the marketplace into a clean configuration directory: the cached copy is identical to the repository's plugin folder, `scripts/run` is executable there, and the skills carry `${CLAUDE_PLUGIN_ROOT}` where the permission rules need it. The prompt-free briefing was verified live with a plugin loaded from a cache-shaped folder on Claude Code 2.1.337; a signed-in session on a real marketplace install has not been run yet (see the checklist under Releases).
+- The fallback for other agents has not been run inside a real third-party agent, and its pinned download works only once the release tag exists.
 - The Codex desktop app and Windows are untested.
 
 ## Sign-in by link
@@ -83,7 +85,7 @@ The variables from earlier versions still work. For the key, name and voice the 
 | `PINGVOICE_API_KEY` | key from sign-in | API key from the PingVoice dashboard |
 | `PINGVOICE_USER_NAME` | - | Your name for personalized messages |
 | `PINGVOICE_API_VOICE_ID` | - | Voice: Kore, Puck, Zephyr, Charon, Fenrir, Aoede, Leda, Orus, Perseus |
-| `PINGVOICE_ORIGIN` | the agent's name | Origin label shown with each message. Read **only from a project `.env`**; a value in your shell environment is ignored, because the old installer's "Claude Code" would mislabel other agents |
+| `PINGVOICE_ORIGIN` | the agent's name | Origin label shown with each message. Read **only from a project `.env`**; a value in your shell environment is ignored, because a variable set in the shell (as earlier READMEs suggested) would label every agent with the same origin |
 | `PINGVOICE_CONFIG_DIR` | see above | Directory of the settings file |
 | `PINGVOICE_BASE_URL` | `https://pingvoice.io` | Server for sign-in and messages (for development) |
 | `PINGVOICE_API_URL` | `<base>/api/notify` | Endpoint for messages (for development) |
@@ -108,9 +110,13 @@ PINGVOICE_ORIGIN=My Project
 
 PingVoice's requests identify themselves as `PingVoice/<version>`. If a command prints "PingVoice refused the request (HTTP 403)", your copy of the plugin is out of date: update it (see Updating below) and try again.
 
+If a command prints "PingVoice could not verify the server's certificate", Python does not trust the certificate store on your machine. On macOS with Python from python.org, run `Install Certificates.command` (in `/Applications/Python 3.x`); behind a company proxy, set `SSL_CERT_FILE` to your CA bundle. Hooks stay silent about this, but the session greeting shows the line once a day.
+
+The TTS Summary output style reads your name from the `PINGVOICE_USER_NAME` environment variable only; a name set with `config set name` is used by greetings and by Codex and Hermes briefings, but not by that style (reading it would need a permission prompt on every session).
+
 ### Requirements
 
-Python 3.8 or later (`python3`, `python` or `uv` on your PATH). No packages are needed.
+Python 3.8 or later (`python3`, `python` or `uv` on your PATH). No packages are needed. The Claude Code permission rules in the skills were verified on Claude Code 2.1.337.
 
 ## Other ways to install
 
@@ -166,6 +172,14 @@ Then revoke the agent in the **API Keys** panel of the dashboard, and delete `~/
 ## Releases (maintainers)
 
 Bump the version in every manifest and in `INSTALL.md` together (`tests/test_install_md.py` checks this). Push the `vX.Y.Z` tag in the same step as merging to `master`: pingvoice.io serves `INSTALL.md` from `master`, and its fallback for other agents clones that tag, so the fallback fails until the tag exists. The native installs follow `master`.
+
+### Checklist after installing a release (Claude Code)
+
+The no-prompt briefing relies on Claude Code substituting `${CLAUDE_PLUGIN_ROOT}` in the skills and keeping `scripts/run` executable in the plugin cache. After each release, on a signed-in machine:
+
+1. Install from the marketplace (`claude plugin marketplace add pingvoice/claude-code`, `claude plugin install pingvoice@pingvoice`) and run the setup skill.
+2. Type `/output-style` and choose **pingvoice:TTS Summary**.
+3. Run two turns. Expect a spoken briefing after each turn and no permission prompt for the speak command.
 
 ## Acknowledgments
 

@@ -54,7 +54,7 @@ The skills find the launcher at `../../scripts/run` from their folder, or at `sc
 
 ## Hook Pattern
 
-Every hook is `pingvoice.py hook <event>`: it reads and discards stdin (except `turn-end`, which takes the 🔊 line from the payload's `last_assistant_message`), gives up on the network after 5 seconds (3 for `turn-end`), prints nothing on failure and always exits 0, so it never blocks the agent. With no key it prints a one-line sign-in hint at most once a day. The Hermes hooks in `.hermes-plugin/__init__.py` follow the same rule: the greeting and alert start the launcher detached and return at once, the `status` read for briefings has a 6-second timeout, and every exception is swallowed.
+Every hook is `pingvoice.py hook <event>`: it reads and discards stdin (except `turn-end`, which takes the 🔊 line from the payload's `last_assistant_message`), limits each network operation to 5 seconds (3 for `turn-end`; this is per operation, not a total deadline), prints nothing on failure and always exits 0. The hard bound is the hook `timeout` (10 seconds) in `hooks/hooks.json` and `hooks/hooks-codex.json`, so a hook never blocks the agent for long. With no key it prints a one-line sign-in hint at most once a day. The Hermes hooks in `.hermes-plugin/__init__.py` follow the same rule: the greeting and alert start the launcher detached and return at once, the `status` read for briefings has a 6-second timeout, and every exception is swallowed.
 
 ## Environment Variables
 

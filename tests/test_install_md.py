@@ -94,6 +94,19 @@ class InstallMdTest(unittest.TestCase):
         bare = re.findall(r"(?<![\w.])\d+\.\d+\.\d+\b", self.text)
         self.assertEqual(set(bare) - {version}, set(), "every version in INSTALL.md is the release")
 
+    def test_a_summary_is_detectable_and_the_exact_file_is_fetchable(self):
+        version, = set(manifest_versions().values())
+        lines = self.text.rstrip("\n").splitlines()
+        self.assertEqual(lines[-1], "<!-- pingvoice-install-end v%s -->" % version)
+        self.assertIn("curl -fsSL https://pingvoice.io/install.md -o <temp file>", self.text)
+        self.assertIn("summary", self.text.split("## 1.")[0])
+
+    def test_the_launcher_search_is_limited_to_the_agents_own_folder(self):
+        self.assertNotRegex(self.text, r'find "\$HOME/\.claude" "\$HOME/\.codex"')
+        self.assertIn("1.0.x", self.text)
+        self.assertIn("Windows has not been tested", self.text)
+        self.assertIn("already added is fine", self.text)
+
     def test_only_the_fallback_download_is_pinned(self):
         # A pinned marketplace stays on its tag through the agent's own update command.
         native = [s for s in code_snippets(self.text)

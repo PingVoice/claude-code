@@ -4,14 +4,16 @@ PingVoice gives a coding agent a voice: a greeting when a session starts, an ale
 
 You are the agent. Carry out these steps in order. Do not summarise them for the user instead.
 
+**Read the exact file.** Web-fetch tools often return a summary or an excerpt. If that is what you have, stop, download the file as it is with `curl -fsSL https://pingvoice.io/install.md -o <temp file>`, and read that file. The exact file ends with a line that starts `<!-- pingvoice-install-end`; if you did not see that last line, you do not have all of it.
+
 ## 1. Safety rules
 
 - Do not use `sudo`. Do not edit shell profiles (`~/.bashrc`, `~/.zshrc`, PowerShell profiles).
 - Never ask the user for an API key, and never read one aloud, print it or write it anywhere. Sign-in is by link.
 - Run only the commands in this file, with the placeholders filled in.
-- If a command fails, stop and tell the user which step failed and what it printed. Do not try a workaround.
+- If a command fails, stop and tell the user which step failed and what it printed. Do not try a workaround. Two exceptions: a marketplace that is already added is fine (go on to the install command), and the exit status of `find` is ignored (use its output).
 
-This install changes only your plugin or skill configuration and PingVoice's own settings directory (`~/.config/pingvoice`, `$XDG_CONFIG_HOME/pingvoice` when that is set, or `%APPDATA%\pingvoice` on Windows). It sends one short test message to pingvoice.io.
+This install changes only your plugin or skill configuration and PingVoice's own settings directory (`~/.config/pingvoice`, `$XDG_CONFIG_HOME/pingvoice` when that is set, or `%APPDATA%\pingvoice` on Windows). It sends one short test message to pingvoice.io. Windows has not been tested.
 
 ## 2. Detect the agent
 
@@ -95,7 +97,7 @@ echo "Installed the PingVoice skills in $dest."
 
 - Launcher: `$HOME/.agents/skills/setup/scripts/run`.
 
-**Find the launcher.** Check that the launcher file exists. When several version folders are cached, use the highest version whose folder contains `scripts/run`; never use a 1.0.x folder, which predates the launcher. If the file does not exist, run `find "$HOME/.claude" "$HOME/.codex" "$HOME/.hermes" "$HOME/.agents" -path '*/skills/speak/SKILL.md' 2>/dev/null`, take a result whose `SKILL.md` mentions PingVoice, and use `scripts/run` in that folder if it exists, otherwise `../../scripts/run` from it. If there is none, stop and tell the user. Below, `<launcher>` is the absolute path and `<id>` is your agent id. On Windows without `sh`, run `run.cmd` from the same folder instead of `sh "<launcher>"`.
+**Find the launcher.** Check that the launcher file exists. When several version folders are cached, use the highest version whose folder contains `scripts/run`; never use a 1.0.x folder, which predates the launcher. If the file does not exist, search only your own agent's folder: `find "$HOME/.claude/plugins" -path '*/scripts/run' 2>/dev/null` (Codex: `$HOME/.codex/plugins`; Hermes: `$HOME/.hermes/plugins`; another agent: `$HOME/.agents/skills`). Use a result whose folder also holds `pingvoice.py`, never one under a 1.0.x version folder, and the highest version first. `scripts/run` must exist; if no result qualifies, stop and tell the user. Below, `<launcher>` is the absolute path and `<id>` is your agent id. On Windows without `sh`, run `run.cmd` from the same folder instead of `sh "<launcher>"`.
 
 ## 4. Sign in
 
@@ -131,3 +133,5 @@ It worked only if the exit code is 0 and it printed `Queued: ...`. Otherwise sho
 - Hermes on a messaging gateway (Telegram, Discord): there is no greeting and no spoken briefing; alerts and the speak skill still work.
 - Another agent: PingVoice speaks only when the speak skill is used. Greetings and alerts are not available in this agent.
 - Connected agents are listed on the pingvoice.io dashboard under **API Keys**, where each one can be revoked.
+
+<!-- pingvoice-install-end v1.1.0 -->
