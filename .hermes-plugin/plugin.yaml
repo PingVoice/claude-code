@@ -1,0 +1,9 @@
+name: pingvoice
+version: 0.1.0
+description: Hear your agent. PingVoice speaks a greeting, an alert when Hermes needs you, and optional briefings.
+author: PingVoice
+provides_hooks:
+  - on_session_start
+  - on_human_input_request
+  - pre_approval_request
+  - pre_llm_call
