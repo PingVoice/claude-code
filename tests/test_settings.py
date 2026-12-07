@@ -3,6 +3,7 @@ import os
 import stat
 import sys
 import unittest
+from unittest import mock
 
 from helpers import IsolatedCase, pv, run_main
 
@@ -108,6 +109,40 @@ class SettingsTest(IsolatedCase):
         for value, expected in ((True, True), ("false", False), ("off", False), ("true", False), (1, False), (False, False)):
             pv.save_agent("codex", briefings=value)
             self.assertIs(pv.load_settings("codex", self.project_dir).briefings, expected, repr(value))
+
+    def test_an_unreadable_settings_file_is_never_rewritten_from_empty(self):
+        os.makedirs(os.path.join(self.config_dir, "config.json"))  # open() fails with an OSError, not bad JSON
+        for argv in (["config", "set", "briefings", "on"], ["config", "set", "name", "X"], ["logout"]):
+            code, out = run_main(["--agent", "codex", *argv])
+            self.assertEqual(code, 1, argv)
+            self.assertEqual(len(out.strip().splitlines()), 1, out)
+            self.assertNotIn("Traceback", out)
+        self.assertTrue(os.path.isdir(os.path.join(self.config_dir, "config.json")))
+
+    def test_invalid_json_still_counts_as_corrupt_and_can_be_replaced(self):
+        os.makedirs(self.config_dir)
+        with open(os.path.join(self.config_dir, "config.json"), "w") as f:
+            f.write("{not json")
+        self.assertEqual(run_main(["--agent", "codex", "config", "set", "briefings", "on"])[0], 0)
+        self.assertTrue(pv.load_settings("codex", self.project_dir).briefings)
+
+    def test_logout_write_failure_is_one_line_and_exit_1(self):
+        pv.save_agent("codex", key="abc")
+        with mock.patch.object(pv, "_write_json_atomic", side_effect=OSError(30, "Read-only file system")):
+            code, out = run_main(["--agent", "codex", "logout"])
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out.strip().splitlines()), 1)
+        self.assertIn("Read-only file system", out)
+
+    def test_voice_from_a_project_env_is_cleaned_like_the_name(self):
+        self.write_project_env("PINGVOICE_API_VOICE_ID=Puck\n\u2028INJECT" + "x" * 100 + "\n")
+        voice = pv.load_settings("codex", self.project_dir).voice
+        self.assertEqual(voice, "Puck")
+        os.environ["PINGVOICE_API_VOICE_ID"] = "ab\x1b[31mc" + "y" * 100
+        self.write_project_env("")
+        voice = pv.load_settings("codex", self.project_dir).voice
+        self.assertNotIn("\x1b", voice)
+        self.assertEqual(len(voice), 60)
 
 
 if __name__ == "__main__":

@@ -122,6 +122,14 @@ class SkillConsistencyTest(unittest.TestCase):
             self.assertEqual(line.split(", "), expected, skill)
 
 
+class SetupSkillTest(unittest.TestCase):
+    def test_setup_has_the_invalid_environment_key_branch(self):
+        text = read_bytes(SKILLS, "setup", "SKILL.md").decode()
+        self.assertIn("`signed_in: no` with a `key: not valid` line", text)
+        self.assertIn("never print the key", text)
+        self.assertIn("Invalid or expired API token", text)
+
+
 class BlobLineEndingTest(unittest.TestCase):
     def test_run_cmd_blob_in_head_is_crlf(self):
         try:

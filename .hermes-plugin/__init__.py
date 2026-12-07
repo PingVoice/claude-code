@@ -134,8 +134,10 @@ def pre_llm_call(session_id=None, user_message=None, conversation_history=None,
                     return {"context": HINT}
             elif "briefings: on" in lines and platform in LOCAL_PLATFORMS:
                 text = _briefing_text()
+                name = next((line[len("name:"):].strip() for line in lines if line.startswith("name:")), "")
                 if text:
-                    return {"context": text}
+                    # Same closing line as `hook session-start --context` prints for other agents.
+                    return {"context": text + ("\nThe user's name is %s." % name if name else "")}
     except Exception:
         pass
     return None

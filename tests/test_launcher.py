@@ -47,6 +47,38 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("signed_in: no", proc.stdout)
 
+    # ---- macOS without Command Line Tools: /usr/bin/python3 is a stub that opens an install dialog.
+    # Untested on a real Mac: these use stub `uname` and `xcode-select` and the host's /usr/bin/python3.
+
+    def mac_setup(self, xcode_ok):
+        write_exe(os.path.join(self.bin, "uname"), "#!/bin/sh\necho Darwin\n")
+        write_exe(os.path.join(self.bin, "xcode-select"), "#!/bin/sh\nexit %d\n" % (0 if xcode_ok else 2))
+        # a marker proves which interpreter ran
+        write_exe(os.path.join(self.bin, "python"), '#!/bin/sh\necho used-python-fallback >&2\nexec "%s" "$@"\n' % sys.executable)
+
+    def run_with_system_path(self):
+        env = {"PATH": self.bin + ":/usr/bin", "PINGVOICE_CONFIG_DIR": os.path.join(self.tmp, "cfg"), "HOME": self.tmp}
+        return subprocess.run(["/bin/sh", RUN, "--agent", "generic", "status"],
+                              capture_output=True, text=True, env=env, cwd=self.tmp)
+
+    @unittest.skipUnless(os.path.exists("/usr/bin/python3"), "needs /usr/bin/python3")
+    def test_skips_the_system_python3_stub_on_a_mac_without_command_line_tools(self):
+        self.mac_setup(xcode_ok=False)
+        proc = self.run_with_system_path()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("used-python-fallback", proc.stderr)
+
+    @unittest.skipUnless(os.path.exists("/usr/bin/python3"), "needs /usr/bin/python3")
+    def test_uses_the_system_python3_when_command_line_tools_are_installed_or_not_a_mac(self):
+        self.mac_setup(xcode_ok=True)
+        proc = self.run_with_system_path()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("used-python-fallback", proc.stderr)
+        write_exe(os.path.join(self.bin, "uname"), "#!/bin/sh\necho Linux\n")
+        write_exe(os.path.join(self.bin, "xcode-select"), "#!/bin/sh\nexit 2\n")
+        proc = self.run_with_system_path()
+        self.assertNotIn("used-python-fallback", proc.stderr)
+
     def test_reports_when_nothing_works(self):
         proc = self.run_launcher()
         self.assertEqual(proc.returncode, 127)

@@ -108,13 +108,15 @@ def read_project_env(project_dir: Optional[str]) -> Dict[str, str]:
 
 
 def read_config() -> Tuple[Dict[str, Any], bool]:
-    """Return (config, corrupt). A missing file is empty, not corrupt."""
+    """Return (config, corrupt). A missing file is empty; invalid JSON is corrupt
+    (callers start empty). Any other read error raises OSError, so a save fails
+    loudly instead of rewriting the file from empty and dropping other keys."""
     try:
         with open(config_path(), encoding="utf-8") as f:
             data = json.load(f)
     except FileNotFoundError:
         return {}, False
-    except (OSError, ValueError):
+    except (ValueError, UnicodeDecodeError):
         return {}, True
     if not isinstance(data, dict):
         return {}, True
@@ -197,7 +199,10 @@ def clean_name(name: str) -> str:
 
 def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
     project = read_project_env(project_dir)
-    data, corrupt = read_config()
+    try:
+        data, corrupt = read_config()
+    except OSError:
+        data, corrupt = {}, True  # reading for use: carry on without a file
     entry = _agent_entry(data, agent)
 
     def pick(var: str, from_file: Any) -> Tuple[str, Optional[str]]:
@@ -212,6 +217,7 @@ def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
     name, _ = pick("PINGVOICE_USER_NAME", data.get("name"))
     name = clean_name(name)
     voice, _ = pick("PINGVOICE_API_VOICE_ID", data.get("voice"))
+    voice = clean_name(voice)
     base_url = (os.environ.get("PINGVOICE_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
     return Settings(
         agent=agent,
@@ -230,6 +236,10 @@ def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
 # ----------------------------------------------------------------- network
 
 BAD_KEY = "The saved API key is not valid. Run the PingVoice setup skill to sign in again."
+BAD_KEY_FROM_ENV = ("The API key in PINGVOICE_API_KEY (your environment or a project .env file) is not valid. "
+                    "Remove or fix it, then run the PingVoice setup skill.")
+CERT_MESSAGE = ("PingVoice could not verify the server's certificate. On macOS with Python from python.org, "
+                'run "Install Certificates.command"; behind a company proxy, set SSL_CERT_FILE to your CA bundle.')
 
 
 def key_is_valid(key: Optional[str]) -> bool:
@@ -270,13 +280,14 @@ def _is_blocked(status: Optional[int], parsed: Dict[str, Any]) -> bool:
 
 def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str], agent: str,
                timeout: float) -> Tuple[Optional[int], bytes, str]:
-    """POST JSON. Returns (status, body, failure): failure is '', 'timeout' or 'network'.
+    """POST JSON. Returns (status, body, failure): failure is '', 'timeout', 'cert' or 'network'.
 
     Never raises for a request-path problem and never exposes exception text,
     which could contain request headers.
     """
     import http.client
     import socket
+    import ssl
     import urllib.error
     import urllib.request
 
@@ -296,7 +307,11 @@ def _http_post(url: str, payload: Dict[str, Any], headers: Dict[str, str], agent
             finally:
                 e.close()
     except urllib.error.URLError as e:
+        if isinstance(e.reason, ssl.SSLCertVerificationError):
+            return None, b"", "cert"
         return None, b"", "timeout" if isinstance(e.reason, timeouts) else "network"
+    except ssl.SSLCertVerificationError:
+        return None, b"", "cert"
     except timeouts:
         return None, b"", "timeout"
     except (OSError, ValueError, http.client.HTTPException):
@@ -311,10 +326,27 @@ def _json_object(body: bytes) -> Dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _cert_marker(agent: str) -> str:
+    return os.path.join(config_dir(), "cert-failure-%s" % agent)
+
+
+def _note_certificate_failure(agent: str, failed: bool, worked: bool) -> None:
+    """Remember a certificate failure (cleared by the next request that works)."""
+    try:
+        if failed:
+            _ensure_config_dir()
+            with open(_cert_marker(agent), "w"):
+                pass
+        elif worked:
+            os.unlink(_cert_marker(agent))
+    except OSError:
+        pass
+
+
 def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, str]:
     """POST a message to the notify endpoint. Returns (ok, one-line text)."""
     if not key_is_valid(settings.key):
-        return False, BAD_KEY
+        return False, BAD_KEY_FROM_ENV if settings.key_source in ("env", "project") else BAD_KEY
     status, body, failure = _http_post(
         settings.notify_url,
         {"message": message, "voice_id": settings.voice or None, "origin": settings.origin},
@@ -322,6 +354,9 @@ def send(settings: Settings, message: str, timeout: float = 10) -> Tuple[bool, s
         settings.agent,
         timeout,
     )
+    _note_certificate_failure(settings.agent, failure == "cert", failure == "")
+    if failure == "cert":
+        return False, CERT_MESSAGE
     if failure == "timeout":
         return False, "Error: Request timed out"
     if failure:
@@ -352,12 +387,11 @@ BAD_RESPONSE = "Error: the server sent an unexpected sign-in response."
 ALREADY_SET = "An API key is already set in your environment, so sign-in is not needed."
 
 
-def _post_json(url: str, payload: Dict[str, Any], agent: str, timeout: float = 10) -> Optional[Tuple[int, Dict[str, Any]]]:
-    """POST JSON without auth. Returns (status, body), or None on a network error."""
+def _post_json(url: str, payload: Dict[str, Any], agent: str,
+               timeout: float = 10) -> Tuple[Optional[int], Dict[str, Any], str]:
+    """POST JSON without auth. Returns (status, body, failure); status is None on a request failure."""
     status, body, failure = _http_post(url, payload, {}, agent, timeout)
-    if failure or status is None:
-        return None
-    return status, _json_object(body)
+    return status, _json_object(body), failure
 
 
 def _is_number(value: Any) -> bool:
@@ -419,9 +453,12 @@ def _poll(settings: Settings, pending: Dict[str, Any]) -> int:
     while True:
         if _now() >= expires_at:
             break
-        result = _post_json(url, {"device_code": pending["device_code"]}, agent)
-        if result is not None:
-            status, body = result
+        status, body, failure = _post_json(url, {"device_code": pending["device_code"]}, agent)
+        if failure == "cert":
+            _clear_pending(agent)
+            print(CERT_MESSAGE)
+            return 1
+        if not failure:
             if status == 200:
                 token, device = body.get("token"), body.get("device_name")
                 if device is None:
@@ -473,11 +510,11 @@ def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
     import socket
 
     device = socket.gethostname()
-    result = _post_json(settings.base_url + "/api/agent/authorize", {"agent": agent, "device_name": device}, agent)
-    if result is None:
-        print("Error: Could not connect to PingVoice.")
+    status, body, failure = _post_json(settings.base_url + "/api/agent/authorize",
+                                       {"agent": agent, "device_name": device}, agent)
+    if failure:
+        print(CERT_MESSAGE if failure == "cert" else "Error: Could not connect to PingVoice.")
         return 1
-    status, body = result
     needed = ("device_code", "user_code", "verification_uri_complete")
     if status != 200 or not all(isinstance(body.get(k), str) and body[k] for k in needed):
         print(REFUSED if _is_blocked(status, body) else "Error: could not start sign-in (HTTP %d)." % status)
@@ -490,9 +527,6 @@ def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
         if body.get(field) is not None and not _is_number(body[field]):
             print(BAD_RESPONSE)
             return 1
-    print("Open this link to connect PingVoice:")
-    print(link)
-    print("Code: %s" % code)
     pending = {
         "device_code": body["device_code"],
         "device_name": device,
@@ -500,11 +534,14 @@ def cmd_login(args: argparse.Namespace, settings: Settings) -> int:
         "expires_at": _now() + float(body.get("expires_in") or 600),
     }
     try:
-        _write_pending(agent, pending)  # so --resume works if this process is killed
+        _write_pending(agent, pending)  # before the link is shown, so --resume works if this process is killed
     except OSError:
         if args.no_wait:
             print("Error: could not save the pending sign-in.")
             return 1
+    print("Open this link to connect PingVoice:")
+    print(link)
+    print("Code: %s" % code)
     if args.no_wait:
         print("Run login --resume once the link is approved.")
         return 0
@@ -626,14 +663,14 @@ def _speak_turn_end(payload: str, args: argparse.Namespace) -> None:
         send(settings, briefing, timeout=TURN_END_TIMEOUT)
 
 
-def _print_hint_once_a_day(agent: str) -> None:
-    stamp = os.path.join(config_dir(), "hint-%s.stamp" % agent)
+def _print_once_a_day(stamp_name: str, text: str) -> None:
+    stamp = os.path.join(config_dir(), stamp_name)
     try:
         if _now() - os.stat(stamp).st_mtime < HINT_INTERVAL:
             return
     except OSError:
         pass
-    print(HINT_TEXT)
+    print(text)
     try:
         _ensure_config_dir()
         with open(stamp, "w"):
@@ -642,16 +679,27 @@ def _print_hint_once_a_day(agent: str) -> None:
         pass
 
 
+def _read_stdin() -> str:
+    """The hook payload as UTF-8 whatever the locale (Windows ANSI code page, LC_ALL=C)."""
+    if sys.stdin.isatty():
+        return ""
+    raw = getattr(sys.stdin, "buffer", None)
+    return raw.read().decode("utf-8", "replace") if raw else sys.stdin.read()
+
+
 def _run_hook(args: argparse.Namespace) -> None:
-    payload = "" if sys.stdin.isatty() else sys.stdin.read()
+    payload = _read_stdin()
     if args.event == "turn-end":
         _speak_turn_end(payload, args)
         return
     settings = load_settings(args.agent)
     if not settings.key:
-        _print_hint_once_a_day(settings.agent)
+        if args.event == "session-start":
+            _print_once_a_day("hint-%s.stamp" % settings.agent, HINT_TEXT)
         return
     send(settings, pick_message(args.event, settings.name), timeout=HOOK_TIMEOUT)
+    if args.event == "session-start" and os.path.exists(_cert_marker(settings.agent)):
+        _print_once_a_day("cert-hint-%s.stamp" % settings.agent, CERT_MESSAGE)
     if args.context and args.event == "session-start" and settings.briefings:
         print(briefing_text(settings.agent))
         if settings.name:
@@ -690,6 +738,8 @@ def cmd_status(args: argparse.Namespace, settings: Settings) -> int:
     print("voice: %s" % settings.voice)
     if settings.config_corrupt:
         print("config: unreadable (ignored); %s" % config_path())
+    if os.path.exists(_cert_marker(settings.agent)):
+        print("certificate: the last request could not verify the server's certificate (see the README)")
     return 0
 
 
@@ -705,17 +755,24 @@ def cmd_config_set(args: argparse.Namespace, settings: Settings) -> int:
         else:
             save_shared(**{args.field: args.value})
     except OSError as e:
-        print("Error: could not save PingVoice settings to %s (%s)." % (config_dir(), e.strerror or e))
-        return 1
+        return _save_failed(e)
     return 0
 
 
+def _save_failed(e: OSError) -> int:
+    print("Error: could not save PingVoice settings to %s (%s)." % (config_dir(), e.strerror or e))
+    return 1
+
+
 def cmd_logout(args: argparse.Namespace, settings: Settings) -> int:
-    data, _ = read_config()
-    entry = _agent_entry(data, args.agent)
-    if "key" in entry:
-        del entry["key"]
-        _write_config(data)
+    try:
+        data, _ = read_config()
+        entry = _agent_entry(data, args.agent)
+        if "key" in entry:
+            del entry["key"]
+            _write_config(data)
+    except OSError as e:
+        return _save_failed(e)
     return 0
 
 
@@ -770,7 +827,7 @@ def _parse_hook_call(tokens: List[str]) -> Optional[types.SimpleNamespace]:
         agent, rest = rest[1], rest[2:]
     if agent not in AGENTS or rest[:1] != ["hook"] or len(rest) < 2 or rest[1] not in HOOK_EVENTS:
         return None
-    if any(flag != "--context" for flag in rest[2:]):
+    if any(flag != "--context" for flag in rest[2:]) or (len(rest) > 2 and rest[1] != "session-start"):
         return None
     return types.SimpleNamespace(agent=agent, command="hook", event=rest[1], context=len(rest) > 2)
 

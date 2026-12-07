@@ -61,6 +61,12 @@ class CodexManifestTest(unittest.TestCase):
         self.assertFalse(stop.get("async", False))
         self.assertLessEqual(stop["timeout"], 10)
 
+    def test_claude_code_hooks_have_a_hard_timeout(self):
+        hooks = load(PLUGIN, "hooks", "hooks.json")["hooks"]
+        for event in ("SessionStart", "Notification"):
+            entry, = hooks[event][0]["hooks"]
+            self.assertEqual(entry["timeout"], 10, event)
+
     def test_claude_code_hooks_do_not_mention_codex(self):
         text = json.dumps(load(PLUGIN, "hooks", "hooks.json"))
         self.assertNotIn("codex", text)

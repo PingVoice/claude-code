@@ -27,6 +27,7 @@ In Codex, the default sandbox blocks the network and the PingVoice settings dire
 1. Run `status`.
    - If it shows `signed_in: yes` with `key_source: env` or `key_source: project`, tell the user their existing API key (from the environment or a project `.env` file) is in use, so no sign-in is needed, and skip to step 3.
    - If it shows `signed_in: yes` with `key_source: config`, they are already connected: skip to step 3.
+   - If it shows `signed_in: no` with a `key: not valid` line, and `key_source` is `env` or `project`, stop: tell the user the `PINGVOICE_API_KEY` in their environment or project `.env` file is not valid, and to fix or remove it and run setup again. Do not start a sign-in and never print the key. The same applies in step 4 if `speak` prints "Invalid or expired API token" while `key_source` is `env` or `project` (the key was revoked or is wrong).
 2. Sign in without blocking. Agent shell tools return output only when a command ends and time out after about two minutes, so do not run a plain `login`.
    1. Run `login --no-wait`. Show the user the link and the code it prints.
    2. Ask them to open the link and approve, and wait until they say they have.

@@ -5,7 +5,8 @@
         "matcher": "",
         "hooks": [{
           "type": "command",
-          "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run\" --agent claude-code hook session-start"
+          "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run\" --agent claude-code hook session-start",
+          "timeout": 10
         }]
       }
     ],
@@ -14,7 +15,8 @@
         "matcher": "",
         "hooks": [{
           "type": "command",
-          "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run\" --agent claude-code hook needs-input"
+          "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run\" --agent claude-code hook needs-input",
+          "timeout": 10
         }]
       }
     ]

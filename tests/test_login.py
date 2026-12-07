@@ -312,6 +312,24 @@ class LoginTest(IsolatedCase):
         self.assertEqual(code, 1)
         self.assertIn("Signed in, but the key could not be saved: boom. Run setup again.", out.splitlines())
 
+    def test_no_wait_saves_the_pending_file_before_showing_the_link(self):
+        srv = self.serve(routes={AUTH: [authorize_ok()]})
+        with mock.patch.object(pv, "_write_pending", side_effect=PermissionError(13, "Permission denied")):
+            code, out = self.run_login(srv, "--no-wait")
+        self.assertEqual(code, 1)
+        self.assertNotIn("connect?code", out)
+        self.assertNotIn("Code:", out)
+
+    def test_certificate_failure_during_login_has_its_own_message(self):
+        import ssl
+        import urllib.error
+        error = urllib.error.URLError(ssl.SSLCertVerificationError(1, "bad"))
+        srv = self.serve()
+        with mock.patch.object(pv._opener(), "open", side_effect=error):
+            code, out = self.run_login(srv)
+        self.assertEqual(code, 1)
+        self.assertIn("could not verify the server's certificate", out)
+
     def test_settings_file_is_mode_600_after_login(self):
         routes = {AUTH: [authorize_ok()], TOKEN: [approved()]}
         srv = self.serve(routes=routes)

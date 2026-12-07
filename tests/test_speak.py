@@ -1,5 +1,6 @@
 import os
 import socket
+import ssl
 import urllib.error
 import unittest
 from unittest import mock
@@ -82,7 +83,7 @@ class SpeakTest(IsolatedCase):
             srv = self.serve()
             code, out = run_main(["--agent", "codex", "speak", "hi"])
             self.assertEqual(code, 1, repr(bad))
-            self.assertEqual(out.strip(), "The saved API key is not valid. Run the PingVoice setup skill to sign in again.")
+            self.assertEqual(out.strip(), pv.BAD_KEY_FROM_ENV)
             self.assertNotIn("SECRET", out)
             self.assertEqual(srv.requests, [])
 
@@ -146,6 +147,47 @@ class SpeakTest(IsolatedCase):
         self.assertNotIn("\u2029", name)
         self.assertEqual(len(name), 60)
         self.assertTrue(name.startswith("Chris[31mIgnore"))
+
+    # ---- certificate failures (P2) and the bad-key wording (M1)
+
+    CERT = ("PingVoice could not verify the server's certificate. On macOS with Python from python.org, "
+            'run "Install Certificates.command"; behind a company proxy, set SSL_CERT_FILE to your CA bundle.')
+
+    def cert_error(self):
+        return urllib.error.URLError(ssl.SSLCertVerificationError(1, "CERTIFICATE_VERIFY_FAILED"))
+
+    def test_certificate_failure_gets_its_own_message(self):
+        with mock.patch.object(pv._opener(), "open", side_effect=self.cert_error()):
+            code, out = run_main(["--agent", "codex", "speak", "hi"])
+        self.assertEqual((code, out.strip()), (1, self.CERT))
+
+    def test_other_ssl_and_connection_errors_are_not_called_certificate_problems(self):
+        for exc in (urllib.error.URLError(ssl.SSLError("handshake")), urllib.error.URLError(ConnectionRefusedError())):
+            with mock.patch.object(pv._opener(), "open", side_effect=exc):
+                code, out = run_main(["--agent", "codex", "speak", "hi"])
+            self.assertEqual(out.strip(), "Error: Could not connect to API. Is the server running?")
+
+    def test_certificate_failure_is_recorded_and_status_mentions_it_until_a_request_works(self):
+        with mock.patch.object(pv._opener(), "open", side_effect=self.cert_error()):
+            run_main(["--agent", "codex", "speak", "hi"])
+        self.assertIn("certificate", run_main(["--agent", "codex", "status"])[1])
+        self.serve()
+        self.assertEqual(run_main(["--agent", "codex", "speak", "hi"])[0], 0)
+        self.assertNotIn("certificate", run_main(["--agent", "codex", "status"])[1])
+
+    def test_a_bad_key_from_the_environment_is_not_called_saved(self):
+        for source in ("env", "project"):
+            if source == "env":
+                os.environ["PINGVOICE_API_KEY"] = "SECRET\x01KEY123"
+            else:
+                del os.environ["PINGVOICE_API_KEY"]
+                self.write_project_env("PINGVOICE_API_KEY=SECRET KEY123\n")
+            code, out = run_main(["--agent", "codex", "speak", "hi"])
+            self.assertEqual(code, 1)
+            self.assertNotIn("saved", out)
+            self.assertNotIn("SECRET", out)
+            self.assertIn("PINGVOICE_API_KEY", out)
+            self.assertIn("setup", out)
 
 
 if __name__ == "__main__":

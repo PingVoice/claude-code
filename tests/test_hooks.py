@@ -52,6 +52,18 @@ class HookTest(IsolatedCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn("\U0001F50A", proc.stdout.decode("utf-8"))
 
+    def test_a_non_utf8_console_encoding_does_not_lose_the_hook_payload(self):
+        import json
+        from test_turn_end import REPLY
+        pv.save_agent("codex", key="k", briefings=True)
+        srv = self.serve()
+        raw = json.dumps({"last_assistant_message": REPLY}, ensure_ascii=False)  # real UTF-8 on the wire
+        proc = run_script("--agent", "codex", "hook", "turn-end", stdin=raw, text=False,
+                          env={"PYTHONIOENCODING": "cp1252", "LC_ALL": "C"})
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
+        self.assertEqual(len(srv.requests), 1)
+        self.assertTrue(srv.requests[0]["body"]["message"].startswith("pleased: The login page works again"))
+
     # ---- in process
 
     def test_hook_gives_the_network_call_a_5_second_timeout(self):
@@ -73,6 +85,31 @@ class HookTest(IsolatedCase):
             code, out = self.hook("needs-input")
         self.assertEqual((code, out), (0, ""))
         self.assertLess(time.time() - started, 3)
+
+    def test_needs_input_never_prints_the_not_signed_in_hint(self):
+        self.assertEqual(self.hook("needs-input"), (0, ""))
+        self.assertEqual(self.hook("session-start")[1].strip(), HINT)
+
+    def test_turn_end_with_context_or_context_on_other_events_is_rejected_silently(self):
+        os.environ["PINGVOICE_API_KEY"] = "k"
+        pv.save_agent("claude-code", briefings=True)
+        srv = self.serve()
+        from test_turn_end import REPLY, stop_payload
+        code, out = run_main(["--agent", "claude-code", "hook", "turn-end", "--context"], stdin=stop_payload(REPLY))
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(srv.requests, [])
+
+    def test_certificate_failure_is_reported_once_a_day_on_session_start_only(self):
+        import ssl
+        import urllib.error
+        os.environ["PINGVOICE_API_KEY"] = "k"
+        error = urllib.error.URLError(ssl.SSLCertVerificationError(1, "bad"))
+        with mock.patch.object(pv._opener(), "open", side_effect=error):
+            self.assertEqual(self.hook("needs-input"), (0, ""))
+            first = self.hook("session-start")
+            second = self.hook("session-start")
+        self.assertIn("could not verify the server's certificate", first[1])
+        self.assertEqual(second, (0, ""))
 
     def test_hook_with_unknown_event_or_bad_arguments_exits_0_silently(self):
         for argv in (["future-event"], ["session-start", "--new-flag"], [], ["session-start", "--context", "x"]):

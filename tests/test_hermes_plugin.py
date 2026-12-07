@@ -167,6 +167,16 @@ class HermesPluginTest(unittest.TestCase):
         self.assertIsNone(hook(is_first_turn=True, platform="cli"))
 
     @mock.patch("subprocess.run")
+    def test_briefing_context_names_the_user_when_status_has_a_name(self, run):
+        self.calls(run, status="signed_in: yes\nbriefings: on\nname: Chris\nvoice:\n")
+        hook = self.ctx.hooks["pre_llm_call"]
+        briefing = (ROOT / "pingvoice" / "briefing.md").read_text(encoding="utf-8").rstrip("\n")
+        self.assertEqual(hook(is_first_turn=True, platform="cli"),
+                         {"context": briefing + "\nThe user's name is Chris."})
+        self.calls(run, status="signed_in: yes\nbriefings: on\nname:\n")
+        self.assertEqual(hook(is_first_turn=True, platform="cli"), {"context": briefing})
+
+    @mock.patch("subprocess.run")
     def test_pre_llm_call_gives_no_briefing_on_gateways(self, run):
         self.calls(run, status="signed_in: yes\nbriefings: on\n")
         hook = self.ctx.hooks["pre_llm_call"]
