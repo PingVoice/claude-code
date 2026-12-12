@@ -41,7 +41,6 @@ Start the message with an emotion prefix, e.g. `excited: All forty tests pass!`.
 
 ## When to Use
 
-- At the start of a task, to say in one sentence what you're about to do (the heads-up)
 - After completing a coding task
 - When summarizing what you accomplished
 - When the user explicitly asks to hear something

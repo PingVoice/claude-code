@@ -33,7 +33,7 @@ Chris picked A on December 12, 2026.
 - **Claude Code** (`pingvoice/output-styles/tts-summary.md`): a "Heads-up" section with the rules above; "Order of work" gains a first step: invoke the speak skill with the heads-up before any other tool call. No 🔊 line for it in the text reply.
 - **Hermes and Codex** (`pingvoice/briefing.md`): the same "Heads-up" section in the shared part, and the same first step in its "Order of work".
 - **Codex** (`pingvoice/briefing-codex.md`): first step speaks the heads-up with the speak skill (escalated, as that skill already says); the end briefing still goes through the 🔊 line and the Stop hook, never the speak command.
-- **Speak skill** (`pingvoice/skills/speak/SKILL.md`): "When to Use" adds "at the start of a task, to say what you're about to do"; in Codex the heads-up needs no `Spoken:` line.
+- **Speak skill** (`pingvoice/skills/speak/SKILL.md`): a heads-up needs no confirmation line. Its "When to Use" list stays as it is, so agents without briefings (the generic install) are not told to give heads-ups.
 - Emotion for the heads-up: an upbeat, forward-looking word PingVoice recognises (confident, upbeat, cheerful, determined; curious when the plan starts with a look around).
 - Tests check each text carries the heads-up step and Codex still never speaks the end briefing itself.
 - Release as 1.2.0 everywhere the version lives, with the tag pushed alongside the merge.

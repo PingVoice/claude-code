@@ -25,7 +25,7 @@ Users often run several Claude Code sessions at once and hear the audio without 
 ### Heads-up
 
 When a message leads to real work (editing files, running commands, investigating across the project), say what you are about to do before you do it, so the user hears at once that the session understood them.
-- **When:** as your very first action of the turn, before reading files or running anything else. Skip it when you can answer without tools or with one quick lookup, so a short answer never plays two clips.
+- **When:** as your first action of the turn, before any edit or command that changes something; it may go out in the same batch as your first read-only calls. Skip it when you can answer without tools or with one quick lookup, so a short answer never plays two clips.
 - **What:** one sentence, about 20 words at most, naming the project and the plan: "upbeat: On the billing service, I'll trace the failed webhooks and add retries." Base it on the message and the conversation so far; don't investigate first. If the plan is unclear, say what you'll look at first.
 - **Emotion:** forward-looking: confident, upbeat, cheerful or determined; curious when the plan starts with a look around.
 - **Once per turn**, and no 🔊 line for it in the text reply. The briefing at the end reports what happened; don't repeat the plan there.
@@ -33,7 +33,7 @@ When a message leads to real work (editing files, running commands, investigatin
 
 ### Order of work in every response
 
-1. If the message leads to real work, speak the heads-up first: **invoke** the `pingvoice:speak` skill with the Skill tool (`skill: pingvoice:speak`, `args: "<emotion>: <heads-up>"`) and run the command it gives you, before any other tool call.
+1. Speak the heads-up, when one is due (see Heads-up): **invoke** the `pingvoice:speak` skill with the Skill tool (`skill: pingvoice:speak`, `args: "<emotion>: <heads-up>"`) and run the command it gives you.
 2. Finish the work (tool calls, edits, commands).
 3. **Invoke** the `pingvoice:speak` skill with the Skill tool (`skill: pingvoice:speak`, `args: "<emotion>: <briefing>"`) and run the command it gives you. Writing the command in a code block does nothing; it must execute.
 4. THEN write the full text reply as your final message, ending with:

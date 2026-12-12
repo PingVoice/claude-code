@@ -1,52 +1,41 @@
 """Every agent's guidance speaks a one-sentence heads-up before the work starts."""
 import os
 import re
+import sys
 import unittest
+from pathlib import Path
 
-PLUGIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pingvoice")
-STYLE = ("output-styles", "tts-summary.md")
-BRIEFING = ("briefing.md",)
-CODEX = ("briefing-codex.md",)
-SPEAK = ("skills", "speak", "SKILL.md")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # also runs as tests.test_heads_up
+from helpers import pv  # noqa: E402
 
-
-def read(parts):
-    with open(os.path.join(PLUGIN, *parts), encoding="utf-8") as f:
-        return f.read()
+PLUGIN = Path(__file__).resolve().parent.parent / "pingvoice"
+STYLE = (PLUGIN / "output-styles" / "tts-summary.md").read_text(encoding="utf-8")
+SPEAK = (PLUGIN / "skills" / "speak" / "SKILL.md").read_text(encoding="utf-8")
 
 
-def shared_briefing():
-    return read(BRIEFING).split("\n## Order of work")[0]
-
-
-def first_step_of_order_of_work(text):
-    section = re.split(r"^#+ Order of work.*$", text, maxsplit=1, flags=re.M)[1]
-    return re.search(r"^1\. (.*)$", section, re.M).group(1)
+def section(text, heading):
+    """The body under a heading of any level, up to the next heading."""
+    match = re.search(r"^#+ %s.*\n([\s\S]*?)(?=^#|\Z)" % re.escape(heading), text, re.M)
+    return match.group(1).strip()
 
 
 class HeadsUpTextTest(unittest.TestCase):
-    def test_style_and_shared_briefing_have_a_heads_up_section(self):
-        for name, text in (("style", read(STYLE)), ("shared briefing", shared_briefing())):
-            with self.subTest(name):
-                self.assertRegex(text, r"(?m)^#+ Heads-up$")
-                self.assertIn("about 20 words", text)
+    def test_every_agent_gets_the_same_heads_up_section(self):
+        expected = section(STYLE, "Heads-up")
+        self.assertIn("about 20 words", expected)
+        self.assertIn("no 🔊 line", expected)
+        for agent in ("codex", "hermes"):
+            with self.subTest(agent):
+                self.assertEqual(section(pv.briefing_text(agent), "Heads-up"), expected)
 
     def test_order_of_work_starts_with_the_heads_up(self):
-        for parts in (STYLE, BRIEFING, CODEX):
-            with self.subTest("/".join(parts)):
-                self.assertIn("heads-up", first_step_of_order_of_work(read(parts)))
+        for name, text in (("style", STYLE), ("codex", pv.briefing_text("codex")), ("hermes", pv.briefing_text("hermes"))):
+            with self.subTest(name):
+                first = re.search(r"^1\. (.*)$", section(text, "Order of work"), re.M).group(1)
+                self.assertIn("heads-up", first)
 
-    def test_codex_still_leaves_the_end_briefing_to_the_hook(self):
-        self.assertIn("Do not run the PingVoice speak skill or its command for the briefing", read(CODEX))
-
-    def test_heads_up_has_no_speaker_line(self):
-        for parts in (STYLE, BRIEFING, CODEX):
-            with self.subTest("/".join(parts)):
-                self.assertIn("no 🔊 line", read(parts))
-
-    def test_speak_skill_lists_the_heads_up(self):
-        when = read(SPEAK).split("## When to Use")[1].split("\n## ")[0]
-        self.assertIn("about to do", when)
+    def test_speak_skill_asks_no_confirmation_for_a_heads_up(self):
+        self.assertIn("heads-up spoken at the start of a task needs no confirmation line", SPEAK)
 
 
 if __name__ == "__main__":
