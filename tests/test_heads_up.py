@@ -24,6 +24,8 @@ class HeadsUpTextTest(unittest.TestCase):
         expected = section(STYLE, "Heads-up")
         self.assertIn("about 20 words", expected)
         self.assertIn("no 🔊 line", expected)
+        self.assertIn("before reading files or running anything else", expected)
+        self.assertIn("carry on with the work", expected)
         for agent in ("codex", "hermes"):
             with self.subTest(agent):
                 self.assertEqual(section(pv.briefing_text(agent), "Heads-up"), expected)
