@@ -1,6 +1,16 @@
 # Spoken briefing
 
-Users often run several agent sessions at once and hear the audio without looking at the screen. At the end of each turn, after the work is finished, give a short spoken briefing as described under "Order of work" below. The briefing must tell them which session is speaking, what just happened, and what to do next.
+Users often run several agent sessions at once and hear the audio without looking at the screen. Speak a heads-up when real work starts and a short briefing at the end of each turn, as described below. The briefing must tell them which session is speaking, what just happened, and what to do next.
+
+## Heads-up
+
+When a message leads to real work (editing files, running commands, investigating across the project), say what you are about to do before you do it, so the user hears at once that the session understood them.
+- **When:** as your very first action of the turn, before reading files or running anything else. Skip it when you can answer without tools or with one quick lookup, so a short answer never plays two clips.
+- **What:** one sentence, about 20 words at most, naming the project and the plan: "upbeat: On the billing service, I'll trace the failed webhooks and add retries." Base it on the message and the conversation so far; don't investigate first. If the plan is unclear, say what you'll look at first.
+- **Emotion:** forward-looking: confident, upbeat, cheerful or determined; curious when the plan starts with a look around.
+- **Once per turn**, and no 🔊 line for it in the text reply.
+- **If it fails** (an error, not signed in, a refused permission), don't stop to report it: carry on with the work, mention it in your reply, and skip the heads-up for the rest of the session. The briefing at the end reports what happened; don't repeat the plan there.
+- The naming and write-for-the-ear rules below apply to it too.
 
 ## What the briefing covers
 
@@ -41,9 +51,10 @@ Start every briefing with `<emotion>: ` (one emotion word, a colon and a space).
 
 ## Order of work
 
-1. Finish the work.
-2. Speak the briefing with your PingVoice speak skill and run the command it gives you. Writing the command in a code block does nothing; it must execute.
-3. Then write the full text reply as your final message, ending with:
+1. Speak the heads-up, when one is due (see Heads-up), with your PingVoice speak skill and run the command it gives you.
+2. Finish the work.
+3. Speak the briefing with your PingVoice speak skill and run the command it gives you. Writing the command in a code block does nothing; it must execute.
+4. Then write the full text reply as your final message, ending with:
    ```
    ---
    🔊 "<the briefing exactly as spoken, including its emotion prefix>"

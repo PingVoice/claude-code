@@ -24,7 +24,7 @@ Decide which agent you are: Claude Code, Codex, Hermes, or another agent. Then c
 - Hermes: `hermes plugins list` lists `pingvoice`.
 - Another agent: the file `~/.agents/skills/speak/scripts/run` exists.
 
-If it is installed, run your agent's **Update** commands in step 3 instead of the install commands. After installing or updating in Claude Code, Codex or Hermes, the list command must show version 1.1.0 or later; if it does not, stop and tell the user.
+If it is installed, run your agent's **Update** commands in step 3 instead of the install commands. After installing or updating in Claude Code, Codex or Hermes, the list command must show version 1.2.0 or later; if it does not, stop and tell the user.
 
 ## 3. Install
 
@@ -38,7 +38,7 @@ claude plugin install pingvoice@pingvoice
 ```
 
 - Update: `claude plugin marketplace update pingvoice`, then `claude plugin update pingvoice@pingvoice`.
-- Launcher: `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/pingvoice/pingvoice/<version>/scripts/run`, where `<version>` is the version `claude plugin list` shows (1.1.0 or later).
+- Launcher: `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/pingvoice/pingvoice/<version>/scripts/run`, where `<version>` is the version `claude plugin list` shows (1.2.0 or later).
 
 **Codex** (agent id `codex`):
 
@@ -61,7 +61,7 @@ hermes plugins enable pingvoice
 - Update: `hermes plugins update claude-code`.
 - Launcher: `${HERMES_HOME:-$HOME/.hermes}/plugins/claude-code/pingvoice/scripts/run`.
 
-**Another agent** (agent id `generic`; speak skill only; needs `git` and a POSIX shell). Install and update are the same command; it copies release v1.1.0 into `~/.agents/skills/speak` and `~/.agents/skills/setup`. It changes nothing and exits non-zero if the download fails or if a `speak` or `setup` skill that is not PingVoice's is already there; then tell the user what it printed.
+**Another agent** (agent id `generic`; speak skill only; needs `git` and a POSIX shell). Install and update are the same command; it copies release v1.2.0 into `~/.agents/skills/speak` and `~/.agents/skills/setup`. It changes nothing and exits non-zero if the download fails or if a `speak` or `setup` skill that is not PingVoice's is already there; then tell the user what it printed.
 
 ```sh
 (
@@ -75,7 +75,7 @@ for s in speak setup; do
 done
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-git clone --quiet --depth 1 --branch v1.1.0 https://github.com/pingvoice/claude-code.git "$tmp/src"
+git clone --quiet --depth 1 --branch v1.2.0 https://github.com/pingvoice/claude-code.git "$tmp/src"
 src="$tmp/src/pingvoice"
 if [ ! -f "$src/scripts/run" ]; then
   echo "Stopped: the download is incomplete. Nothing was changed." >&2
@@ -134,4 +134,4 @@ It worked only if the exit code is 0 and it printed `Queued: ...`. Otherwise sho
 - Another agent: PingVoice speaks only when the speak skill is used. Greetings and alerts are not available in this agent.
 - Connected agents are listed on the pingvoice.io dashboard under **API Keys**, where each one can be revoked.
 
-<!-- pingvoice-install-end v1.1.0 -->
+<!-- pingvoice-install-end v1.2.0 -->

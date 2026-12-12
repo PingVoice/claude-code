@@ -62,6 +62,8 @@ After running the command, continue with your response. **Never replace your ans
 Spoken: "<the full message that was sent>"
 ```
 
+A heads-up spoken at the start of a task needs no confirmation line at all: go straight on with the work.
+
 If the user invoked `/pingvoice:speak` directly and there is nothing else to say, the 🔊 line alone is fine.
 
 Do NOT add commentary like "queued for playback" or "audio sent".

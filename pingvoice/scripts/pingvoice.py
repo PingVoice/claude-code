@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, NamedTuple, Optional, Tuple
 if TYPE_CHECKING:
     import argparse
 
-VERSION = "1.1.0"  # must equal the version in every plugin manifest (tests check)
+VERSION = "1.2.0"  # must equal the version in every plugin manifest (tests check)
 DEFAULT_BASE_URL = "https://pingvoice.io"
 # id -> (display name, True when a hook speaks the briefing from the final
 # message's speaker line instead of the agent running the speak skill).

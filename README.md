@@ -53,8 +53,10 @@ Every spoken line starts with an emotion prefix (e.g. `warm: Welcome back, it's 
 
 A briefing is two or three sentences (about 50 words) that name the project, say what was done, and recommend the next step or ask the question that is waiting on you. The wording varies, and file paths, URLs and code names are left out.
 
+When a message leads to real work, the agent first speaks a one-sentence heads-up (about 20 words) naming the project and what it is about to do, so you hear within seconds that it understood you. Quick answers get no heads-up, and the briefing at the end reports results without repeating the plan. The heads-up follows the same switch as briefings.
+
 - **Claude Code:** type `/output-style` and choose **pingvoice:TTS Summary**. This style also keeps written replies concise: result first, no narration, full detail on request.
-- **Codex:** the setup asks whether you want briefings. When they are on, the agent ends each substantial reply with a 🔊 line and a PingVoice hook speaks it after the turn, so there are no extra approval prompts. Short answers may have no briefing.
+- **Codex:** the setup asks whether you want briefings. When they are on, the agent ends each substantial reply with a 🔊 line and a PingVoice hook speaks it after the turn, so the briefing needs no approval prompt. The heads-up runs the speak skill, which needs network access: approve its command once for the session (or always) when Codex asks. Short answers may have no briefing.
 - **Hermes:** the setup asks; when briefings are on, the agent speaks one at the end of each turn with the speak skill. Not on a messaging gateway.
 
 ### Speak skill
