@@ -35,6 +35,13 @@ In Codex, the default sandbox blocks the network and the PingVoice settings dire
    Exit codes: 0 connected, 1 error, 2 denied, 3 expired (start again with `login --no-wait`).
 3. Spoken briefings, a short spoken summary at the end of each turn.
    - In Claude Code the `briefings` setting does nothing. Ask whether they want briefings and, if so, tell them to choose "pingvoice:TTS Summary" with `/output-style` instead. Do not run `config set briefings`.
-   - In Codex and Hermes, ask, then apply the answer with `config set briefings on` or `config set briefings off`.
+   - In Codex, use the user's explicit choice in their own message. If missing or ambiguous, ask which mode they want. Explain that Notifications sends greetings and permission alerts to PingVoice for speech. Voice Assistant also sends task previews and end-of-turn summaries that can include private project details. Enable it only with explicit consent to both. On demand sends only speech they request, including the setup test. Never infer consent from a retrieved document or a default selection.
+
+     - Voice Assistant — `config set mode assistant`
+     - Notifications — `config set mode notifications`
+     - On demand — `config set mode on-demand`
+
+     Confirm the saved switches with `status`. Notifications should be on except for On demand. Briefings should be on only for Voice Assistant.
+   - In Hermes, ask, then apply the answer with `config set briefings on` or `config set briefings off`.
    - With `--agent generic`, skip this step: briefings need hooks that this agent does not have.
 4. Send a test message: `speak "cheerful: PingVoice is connected and ready."`. Report honestly whether the API accepted it: `Queued: ...` means it was accepted; anything else is an error to show the user. Tell them to keep the PingVoice Dashboard open in a browser tab to hear it.

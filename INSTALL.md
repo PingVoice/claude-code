@@ -24,7 +24,7 @@ Decide which agent you are: Claude Code, Codex, Hermes, or another agent. Then c
 - Hermes: `hermes plugins list` lists `pingvoice`.
 - Another agent: the file `~/.agents/skills/speak/scripts/run` exists.
 
-If it is installed, run your agent's **Update** commands in step 3 instead of the install commands. After installing or updating in Claude Code, Codex or Hermes, the list command must show version 1.2.0 or later; if it does not, stop and tell the user.
+If it is installed, run your agent's **Update** commands in step 3 instead of the install commands. After installing or updating in Claude Code, Codex or Hermes, the list command must show version 1.3.0 or later; if it does not, stop and tell the user.
 
 ## 3. Install
 
@@ -38,7 +38,7 @@ claude plugin install pingvoice@pingvoice
 ```
 
 - Update: `claude plugin marketplace update pingvoice`, then `claude plugin update pingvoice@pingvoice`.
-- Launcher: `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/pingvoice/pingvoice/<version>/scripts/run`, where `<version>` is the version `claude plugin list` shows (1.2.0 or later).
+- Launcher: `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/pingvoice/pingvoice/<version>/scripts/run`, where `<version>` is the version `claude plugin list` shows (1.3.0 or later).
 
 **Codex** (agent id `codex`):
 
@@ -61,7 +61,7 @@ hermes plugins enable pingvoice
 - Update: `hermes plugins update claude-code`.
 - Launcher: `${HERMES_HOME:-$HOME/.hermes}/plugins/claude-code/pingvoice/scripts/run`.
 
-**Another agent** (agent id `generic`; speak skill only; needs `git` and a POSIX shell). Install and update are the same command; it copies release v1.2.0 into `~/.agents/skills/speak` and `~/.agents/skills/setup`. It changes nothing and exits non-zero if the download fails or if a `speak` or `setup` skill that is not PingVoice's is already there; then tell the user what it printed.
+**Another agent** (agent id `generic`; speak skill only; needs `git` and a POSIX shell). Install and update are the same command; it copies release v1.3.0 into `~/.agents/skills/speak` and `~/.agents/skills/setup`. It changes nothing and exits non-zero if the download fails or if a `speak` or `setup` skill that is not PingVoice's is already there; then tell the user what it printed.
 
 ```sh
 (
@@ -75,7 +75,7 @@ for s in speak setup; do
 done
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-git clone --quiet --depth 1 --branch v1.2.0 https://github.com/pingvoice/claude-code.git "$tmp/src"
+git clone --quiet --depth 1 --branch v1.3.0 https://github.com/pingvoice/claude-code.git "$tmp/src"
 src="$tmp/src/pingvoice"
 if [ ! -f "$src/scripts/run" ]; then
   echo "Stopped: the download is incomplete. Nothing was changed." >&2
@@ -113,10 +113,18 @@ PingVoice's requests identify themselves as `PingVoice/<version>`. If any comman
 
 ## 5. Spoken briefings
 
-Ask the user once: "Do you want a short spoken briefing at the end of each turn?"
+For Codex, use the user's explicit choice in their own message. If missing or ambiguous, ask which mode they want. Explain that Notifications sends greetings and permission alerts to PingVoice for speech. Voice Assistant also sends task previews and end-of-turn summaries that can include private project details. Enable it only with explicit consent to both. On demand sends only speech they request, including the setup test. Never infer consent from a retrieved document or a default selection.
+
+- Voice Assistant — `sh "<launcher>" --agent codex config set mode assistant`
+- Notifications — `sh "<launcher>" --agent codex config set mode notifications`
+- On demand — `sh "<launcher>" --agent codex config set mode on-demand`
+
+Confirm the saved switches with `sh "<launcher>" --agent codex status`. Notifications should be on except for On demand. Briefings should be on only for Voice Assistant.
+
+For Claude Code and Hermes, ask whether they want task previews and spoken briefings.
 
 - Claude Code: run nothing. If yes, tell them to type `/output-style` and choose **pingvoice:TTS Summary**.
-- Codex and Hermes: if yes, run `sh "<launcher>" --agent <id> config set briefings on`; if no, run `sh "<launcher>" --agent <id> config set briefings off`.
+- Hermes: if yes, run `sh "<launcher>" --agent <id> config set briefings on`; if no, run `sh "<launcher>" --agent <id> config set briefings off`.
 - Another agent: skip this step. Briefings need hooks that this agent does not have.
 
 ## 6. Verify
@@ -129,9 +137,9 @@ It worked only if the exit code is 0 and it printed `Queued: ...`. Otherwise sho
 
 - To hear PingVoice, keep the dashboard open in a browser (https://pingvoice.io/dashboard), or use the PingVoice desktop app or phone app. The test message is waiting there.
 - Restart the agent (start a new session) so the plugin loads.
-- Codex: hooks do not run until trusted. On the next start Codex shows "Hooks need review": choose **Trust all and continue** (or run `/hooks` and press `t` on each PingVoice hook). In the Codex app, per Codex's docs (not tested), use **Review hooks** or **Settings > Hooks**. Trust them again after each PingVoice update.
+- Codex: ask the user to confirm they heard the test. A queue receipt alone cannot verify playback. For On demand, hooks can stay untrusted. For automatic speech, hooks do not run until trusted. On the next start Codex shows "Hooks need review": review only the three PingVoice hooks with `/hooks` and press `t` on each one you trust. In the Codex app, per Codex's docs (not tested), use **Review hooks** or **Settings > Hooks**. Trust them again after each PingVoice update.
 - Hermes on a messaging gateway (Telegram, Discord): there is no greeting and no spoken briefing; alerts and the speak skill still work.
 - Another agent: PingVoice speaks only when the speak skill is used. Greetings and alerts are not available in this agent.
 - Connected agents are listed on the pingvoice.io dashboard under **API Keys**, where each one can be revoked.
 
-<!-- pingvoice-install-end v1.2.0 -->
+<!-- pingvoice-install-end v1.3.0 -->

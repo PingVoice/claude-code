@@ -1,6 +1,6 @@
 {
   "name": "pingvoice",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Hear your coding agent: spoken greetings, alerts and briefings through PingVoice TTS",
   "author": {
     "name": "Chris Bautista"

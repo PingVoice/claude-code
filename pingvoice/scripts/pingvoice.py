@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, NamedTuple, Optional, Tuple
 if TYPE_CHECKING:
     import argparse
 
-VERSION = "1.2.0"  # must equal the version in every plugin manifest (tests check)
+VERSION = "1.3.0"  # must equal the version in every plugin manifest (tests check)
 DEFAULT_BASE_URL = "https://pingvoice.io"
 # id -> (display name, True when a hook speaks the briefing from the final
 # message's speaker line instead of the agent running the speak skill).
@@ -54,6 +54,7 @@ class Settings(NamedTuple):
     base_url: str
     notify_url: str
     config_corrupt: bool = False
+    notifications: bool = True
 
 
 def config_dir() -> str:
@@ -230,6 +231,7 @@ def load_settings(agent: str, project_dir: Optional[str] = None) -> Settings:
         base_url=base_url,
         notify_url=os.environ.get("PINGVOICE_API_URL") or base_url + "/api/notify",
         config_corrupt=corrupt,
+        notifications=(agent != "codex" or entry.get("notifications") is not False),
     )
 
 
@@ -697,7 +699,8 @@ def _run_hook(args: argparse.Namespace) -> None:
         if args.event == "session-start":
             _print_once_a_day("hint-%s.stamp" % settings.agent, HINT_TEXT)
         return
-    send(settings, pick_message(args.event, settings.name), timeout=HOOK_TIMEOUT)
+    if settings.notifications:
+        send(settings, pick_message(args.event, settings.name), timeout=HOOK_TIMEOUT)
     if args.event == "session-start" and os.path.exists(_cert_marker(settings.agent)):
         _print_once_a_day("cert-hint-%s.stamp" % settings.agent, CERT_MESSAGE)
     if args.context and args.event == "session-start" and settings.briefings:
@@ -733,6 +736,8 @@ def cmd_status(args: argparse.Namespace, settings: Settings) -> int:
     if settings.key and not usable:
         print("key: not valid, run the PingVoice setup skill")
     print("key_source: %s" % (settings.key_source or "none"))
+    if settings.agent == "codex":
+        print("notifications: %s" % ("on" if settings.notifications else "off"))
     print("briefings: %s" % ("on" if settings.briefings else "off"))
     print("name: %s" % settings.name)
     print("voice: %s" % settings.voice)
@@ -750,7 +755,12 @@ def cmd_config_set(args: argparse.Namespace, settings: Settings) -> int:
             print("Error: briefings must be on or off")
             return 1
     try:
-        if args.field == "briefings":
+        if args.field == "mode":
+            if args.agent != "codex" or args.value not in ("assistant", "notifications", "on-demand"):
+                print("Error: Codex mode must be assistant, notifications or on-demand")
+                return 1
+            save_agent(args.agent, notifications=args.value != "on-demand", briefings=args.value == "assistant")
+        elif args.field == "briefings":
             save_agent(args.agent, briefings=value in ("on", "true", "yes", "1"))
         else:
             save_shared(**{args.field: args.value})
@@ -792,8 +802,8 @@ def build_parser() -> "argparse.ArgumentParser":
 
     config = sub.add_parser("config", help="change settings")
     config_sub = config.add_subparsers(dest="config_command", required=True)
-    cset = config_sub.add_parser("set", help="set briefings, name or voice")
-    cset.add_argument("field", choices=["briefings", "name", "voice"])
+    cset = config_sub.add_parser("set", help="set Codex mode, briefings, name or voice")
+    cset.add_argument("field", choices=["briefings", "name", "voice", "mode"])
     cset.add_argument("value")
     cset.set_defaults(func=cmd_config_set)
 

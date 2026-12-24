@@ -4,6 +4,8 @@ Give your coding agent a voice. [PingVoice](https://pingvoice.io) speaks a greet
 
 ## Install
 
+[Choose a Codex mode](https://pingvoice.io/codex). Voice Assistant sends greetings, alerts, task previews and summaries to PingVoice. Notifications limits automatic speech to greetings and permission alerts. On demand disables automatic speech. Ask the setup skill to change modes, then start a fresh session.
+
 Paste this line into your agent:
 
 ```
@@ -56,7 +58,7 @@ A briefing is two or three sentences (about 50 words) that name the project, say
 When a message leads to real work, the agent first speaks a one-sentence heads-up (about 20 words) naming the project and what it is about to do, so you hear within seconds that it understood you. Quick answers get no heads-up, and the briefing at the end reports results without repeating the plan. The heads-up follows the same switch as briefings.
 
 - **Claude Code:** type `/output-style` and choose **pingvoice:TTS Summary**. This style also keeps written replies concise: result first, no narration, full detail on request.
-- **Codex:** the setup asks whether you want briefings. When they are on, the agent ends each substantial reply with a 🔊 line and a PingVoice hook speaks it after the turn, so the briefing needs no approval prompt. The heads-up runs the speak skill, which needs network access: approve its command once for the session (or always) when Codex asks. Short answers may have no briefing.
+- **Codex:** choose a mode during setup. When they are on, the agent ends each substantial reply with a 🔊 line and a PingVoice hook speaks it after the turn, so the briefing needs no approval prompt. The heads-up runs the speak skill, which needs network access: approve its command once for the session (or always) when Codex asks. Short answers may have no briefing.
 - **Hermes:** the setup asks; when briefings are on, the agent speaks one at the end of each turn with the speak skill. Not on a messaging gateway.
 
 ### Speak skill

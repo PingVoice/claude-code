@@ -2,6 +2,8 @@
 
 Users often run several agent sessions at once and hear the audio without looking at the screen. Speak a heads-up when real work starts and a short briefing at the end of each turn, as described below. The briefing must tell them which session is speaking, what just happened, and what to do next.
 
+Keep credentials, personal data and sensitive project details out of both spoken messages. Use a generic project description when necessary.
+
 ## Heads-up
 
 When a message leads to real work (editing files, running commands, investigating across the project), say what you are about to do before you do it, so the user hears at once that the session understood them.
